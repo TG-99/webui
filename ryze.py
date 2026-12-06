@@ -30,8 +30,6 @@ import http.cookiejar
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
-from types import SimpleNamespace
-from urllib.parse import quote
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
@@ -265,451 +263,6 @@ def safe_telegram_call(fn, *args, user_id=None, max_retries=2, raise_on_other=Tr
             logger.warning("Telegram API error (uid=%s): %s", user_id, e)
             return None
 
-REQUIRED_CHANNELS = [
-    {
-        "chat_id": "@internet_for_all_backup",
-        "url": "https://t.me/internet_for_all_backup",
-        "title": "𝐈𝐍𝐓𝐄𝐑𝐍𝐄𝐓 𝐅𝐎𝐑 𝐀𝐋𝐋(BACKUP)",
-    },
-    {
-        "chat_id": "@internetfor_al",
-        "url": "https://t.me/internetfor_al",
-        "title": "𝐈𝐍𝐓𝐄𝐑𝐍𝐄𝐓 𝐅𝐎𝐑 𝐀𝐋𝐋",
-    },
-    {
-        "chat_id": "@terix_bd",
-        "url": "https://t.me/terix_bd",
-        "title": "TeriX BD",
-    },
-]
-FORCE_SUB_CACHE_TTL = 60
-_FORCE_SUB_CACHE = {}
-_FORCE_SUB_LOCK = threading.Lock()
-_VALID_CHAT_MEMBER_STATUSES = ("member", "administrator", "creator")
-
-REQUIRED_REFERRALS = 5
-SUBSCRIPTION_DAYS = 90
-SUBSCRIPTION_SECONDS = SUBSCRIPTION_DAYS * 86400
-_BOT_USERNAME_CACHE = None
-_BOT_USERNAME_LOCK = threading.Lock()
-
-def _get_bot_username():
-    """Returns cached Telegram bot username without hitting network in unmocked unit tests."""
-    global _BOT_USERNAME_CACHE
-    with _BOT_USERNAME_LOCK:
-        if _BOT_USERNAME_CACHE:
-            return _BOT_USERNAME_CACHE
-    env_uname = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
-    if env_uname:
-        with _BOT_USERNAME_LOCK:
-            _BOT_USERNAME_CACHE = env_uname
-        return env_uname
-    get_me_fn = getattr(bot, "get_me", None)
-    is_mocked = getattr(type(get_me_fn), "__module__", "").startswith("unittest.mock")
-    if "TEST_BOT_TOKEN" in str(getattr(bot, "token", "")) and not is_mocked:
-        return "ryze_aibot"
-    try:
-        me = bot.get_me()
-        uname = str(getattr(me, "username", "") or "").strip().lstrip("@")
-        if uname:
-            with _BOT_USERNAME_LOCK:
-                _BOT_USERNAME_CACHE = uname
-            return uname
-    except Exception:
-        pass
-    return "ryze_aibot"
-
-def is_subscription_active(user, now_ts=None):
-    """Returns True if user has an unexpired 30-day pass or Admin login approval."""
-    if not user:
-        return False
-    if _as_int(user.get("user_id"), 0) == ADMIN_ID:
-        return True
-    if _as_int(user.get("admin_approved"), 0) == 1:
-        return True
-    now_val = int(now_ts if now_ts is not None else time.time())
-    return _as_int(user.get("sub_expires_at"), 0) > now_val
-
-def get_referral_progress(user):
-    """Returns (total_refs, cycle_refs, remaining_refs, sub_expires_at)."""
-    total = _as_int((user or {}).get("referral_count"), 0)
-    consumed = _as_int((user or {}).get("referrals_consumed"), 0)
-    cycle = max(0, total - consumed)
-    remaining = max(0, REQUIRED_REFERRALS - cycle)
-    sub_exp = _as_int((user or {}).get("sub_expires_at"), 0)
-    return total, cycle, remaining, sub_exp
-
-def _format_sub_expiry_str(sub_exp, lang="en"):
-    if not sub_exp:
-        return L(lang, "Inactive", "সক্রিয় নয়")
-    dt = datetime.fromtimestamp(int(sub_exp), tz=BST)
-    return dt.strftime("%d %b %Y, %I:%M %p")
-
-def _sub_remaining_days(sub_exp, now_ts=None):
-    now_val = int(now_ts if now_ts is not None else time.time())
-    rem_sec = int(sub_exp or 0) - now_val
-    if rem_sec <= 0:
-        return 0
-    return max(1, math.ceil(rem_sec / 86400))
-
-def _capture_pending_referral(user_id, raw_text, tg_user=None):
-    """Records referred_by (or basic unverified profile) BEFORE Force-Sub blocks /start."""
-    parts = str(raw_text or "").strip().split()
-    ref_id = 0
-    if len(parts) >= 2 and parts[1].startswith("ref_"):
-        ref_str = parts[1][4:].strip()
-        try:
-            ref_id = int(ref_str)
-        except Exception:
-            ref_id = 0
-
-    with get_user_lock(user_id):
-        existing = get_user(user_id)
-        if not existing:
-            save_kwargs = {"referral_verified": 0}
-            if ref_id > 0 and ref_id != int(user_id) and get_user(ref_id):
-                save_kwargs["referred_by"] = ref_id
-            if tg_user is not None:
-                save_kwargs["first_name"] = getattr(tg_user, "first_name", None)
-                save_kwargs["username"] = getattr(tg_user, "username", None)
-            save_user(user_id, _sync_sim=False, **save_kwargs)
-            return
-
-        if existing.get("referred_by") or existing.get("referral_verified") or existing.get("access_token"):
-            return
-        if ref_id <= 0 or ref_id == int(user_id) or not get_user(ref_id):
-            return
-        save_kwargs = {"referred_by": ref_id, "referral_verified": 0}
-        if tg_user is not None:
-            save_kwargs["first_name"] = getattr(tg_user, "first_name", None)
-            save_kwargs["username"] = getattr(tg_user, "username", None)
-        save_user(user_id, _sync_sim=False, **save_kwargs)
-
-def finalize_pending_referral_if_verified(user_id, tg_user=None):
-    """Credits the referrer ONLY once the invited user passes channel verification."""
-    uid = int(user_id)
-    ref_id = 0
-    with get_user_lock(uid):
-        u = get_user(uid)
-        if not u:
-            save_kwargs = {"referral_verified": 1}
-            if tg_user is not None:
-                save_kwargs["first_name"] = getattr(tg_user, "first_name", None)
-                save_kwargs["username"] = getattr(tg_user, "username", None)
-            save_user(uid, _sync_sim=False, **save_kwargs)
-            return False
-        if _as_int(u.get("referral_verified"), 0):
-            return False
-        ref_id = _as_int(u.get("referred_by"), 0)
-        save_user(uid, _sync_sim=False, referral_verified=1)
-        if not ref_id or ref_id == uid:
-            return False
-
-    unlocked_now = False
-    new_total = 0
-    new_exp = 0
-    cycle_refs = 0
-    ref_lang = "en"
-    ref_logged_in = False
-    with get_user_lock(ref_id):
-        ref_u = get_user(ref_id)
-        if not ref_u:
-            return False
-        ref_lang = get_user_lang(ref_u)
-        ref_logged_in = bool(ref_u.get("access_token"))
-        new_total = _as_int(ref_u.get("referral_count"), 0) + 1
-        consumed = _as_int(ref_u.get("referrals_consumed"), 0)
-        new_exp = _as_int(ref_u.get("sub_expires_at"), 0)
-        now_ts = int(time.time())
-        while (new_total - consumed) >= REQUIRED_REFERRALS:
-            consumed += REQUIRED_REFERRALS
-            base_ts = max(now_ts, new_exp)
-            new_exp = base_ts + SUBSCRIPTION_SECONDS
-            unlocked_now = True
-        cycle_refs = max(0, new_total - consumed)
-        save_user(
-            ref_id,
-            _sync_sim=False,
-            referral_count=new_total,
-            referrals_consumed=consumed,
-            sub_expires_at=new_exp,
-        )
-
-    friend_name = esc((getattr(tg_user, "first_name", None) if tg_user else None) or L(ref_lang, "Friend", "বন্ধু"))
-    if unlocked_now:
-        exp_str = _format_sub_expiry_str(new_exp, ref_lang)
-        days_bn = to_bn_digits(SUBSCRIPTION_DAYS)
-        msg_txt = (
-            f"🎉 <b>{L(ref_lang, f'{SUBSCRIPTION_DAYS}-Day Subscription Unlocked!', f'{days_bn} দিনের সাবস্ক্রিপশন আনলক হয়েছে!')}</b>\n\n"
-            f"<blockquote>"
-            f"👤 <b>{L(ref_lang, 'Latest Friend', 'নতুন বন্ধু')}:</b> <b>{friend_name}</b>\n"
-            f"👥 <b>{L(ref_lang, 'Total Verified Referrals', 'মোট ভেরিফাইড রেফার')}:</b> <code>{new_total}</code>\n"
-            f"🔓 <b>{L(ref_lang, 'Plan Status', 'প্ল্যান স্ট্যাটাস')}:</b> 🟢 {L(ref_lang, f'Active ({SUBSCRIPTION_DAYS} Days)', f'সক্রিয় ({days_bn} দিন)')}\n"
-            f"📅 <b>{L(ref_lang, 'Valid Until', 'মেয়াদ')}:</b> <code>{esc(exp_str)}</code>"
-            f"</blockquote>\n\n"
-            f"👉 {L(ref_lang, f'Login & Auto-Claim are now unlocked for {SUBSCRIPTION_DAYS} days!', f'এখন আপনার লগইন এবং {days_bn} দিনের অটো-ক্লেইম চালু হয়ে গেছে!')}"
-        )
-        mk = InlineKeyboardMarkup()
-        if not ref_logged_in:
-            mk.row(pbtn(L(ref_lang, "🔑 Login Ryze Account", "🔑 Ryze অ্যাকাউন্ট লগইন"), callback_data="start_login", style="success"))
-        mk.row(pbtn(L(ref_lang, "👥 Referral Dashboard", "👥 রেফারেল ড্যাশবোর্ড"), callback_data="refer_menu", style="primary"))
-        safe_telegram_call(bot.send_message, ref_id, msg_txt, reply_markup=mk, user_id=ref_id, raise_on_other=False)
-    else:
-        rem = max(0, REQUIRED_REFERRALS - cycle_refs)
-        msg_txt = (
-            f"🎉 <b>{L(ref_lang, 'New Verified Referral!', 'নতুন ভেরিফাইড রেফারেল যুক্ত হয়েছে!')}</b>\n\n"
-            f"<blockquote>"
-            f"👤 <b>{L(ref_lang, 'Friend', 'বন্ধু')}:</b> <b>{friend_name}</b>\n"
-            f"👥 <b>{L(ref_lang, 'Progress', 'অগ্রগতি')}:</b> <code>{cycle_refs}/{REQUIRED_REFERRALS}</code> "
-            f"<i>({L(ref_lang, f'{rem} more needed', f'আরও {to_bn_digits(rem)}টি বাকি')})</i>\n"
-            f"📊 <b>{L(ref_lang, 'Total Referrals', 'মোট রেফারেল')}:</b> <code>{new_total}</code>"
-            f"</blockquote>"
-        )
-        safe_telegram_call(bot.send_message, ref_id, msg_txt, user_id=ref_id, raise_on_other=False)
-    return True
-
-_PENDING_REF_LOCK = threading.Lock()
-_PENDING_REF_CURSOR = 0
-_PENDING_REF_USER_NEXT_CHECK = {}
-_PENDING_REF_REFERRER_NEXT_CHECK = {}
-PENDING_REF_USER_COOLDOWN_SEC = 900.0
-PENDING_REF_REFERRER_COOLDOWN_SEC = 20.0
-
-def _claim_pending_ref_candidates(ref_id=None, limit=None, force=False):
-    """Selects bounded pending referral candidates while enforcing cursor rotation and cooldowns."""
-    global _PENDING_REF_CURSOR
-    now_mono = time.monotonic()
-
-    if ref_id is not None:
-        rid = int(ref_id)
-        batch_limit = max(1, int(limit or 20))
-        with _PENDING_REF_LOCK:
-            if not force and _PENDING_REF_REFERRER_NEXT_CHECK.get(rid, 0.0) > now_mono:
-                return []
-            if len(_PENDING_REF_REFERRER_NEXT_CHECK) > 2000:
-                for k in [kk for kk, exp in _PENDING_REF_REFERRER_NEXT_CHECK.items() if exp <= now_mono]:
-                    _PENDING_REF_REFERRER_NEXT_CHECK.pop(k, None)
-            _PENDING_REF_REFERRER_NEXT_CHECK[rid] = now_mono + PENDING_REF_REFERRER_COOLDOWN_SEC
-        with closing(get_db_connection()) as conn:
-            c = conn.cursor()
-            c.execute(
-                "SELECT user_id, first_name, username FROM users "
-                "WHERE referred_by = ? AND COALESCE(referral_verified, 0) = 0 "
-                "ORDER BY user_id DESC LIMIT ?",
-                (rid, batch_limit),
-            )
-            return c.fetchall()
-
-    batch_limit = max(1, int(limit or 15))
-    with _PENDING_REF_LOCK:
-        cursor = int(_PENDING_REF_CURSOR)
-    with closing(get_db_connection()) as conn:
-        c = conn.cursor()
-        c.execute(
-            "SELECT user_id, first_name, username FROM users "
-            "WHERE referred_by IS NOT NULL AND COALESCE(referral_verified, 0) = 0 AND user_id > ? "
-            "ORDER BY user_id ASC LIMIT ?",
-            (cursor, batch_limit),
-        )
-        rows = c.fetchall()
-        if not rows and cursor > 0:
-            c.execute(
-                "SELECT user_id, first_name, username FROM users "
-                "WHERE referred_by IS NOT NULL AND COALESCE(referral_verified, 0) = 0 AND user_id > 0 "
-                "ORDER BY user_id ASC LIMIT ?",
-                (batch_limit,),
-            )
-            rows = c.fetchall()
-
-    eligible = []
-    with _PENDING_REF_LOCK:
-        if rows:
-            _PENDING_REF_CURSOR = 0 if len(rows) < batch_limit else int(rows[-1][0])
-        else:
-            _PENDING_REF_CURSOR = 0
-        if len(_PENDING_REF_USER_NEXT_CHECK) > 3000:
-            for k in [kk for kk, exp in _PENDING_REF_USER_NEXT_CHECK.items() if exp <= now_mono]:
-                _PENDING_REF_USER_NEXT_CHECK.pop(k, None)
-        for row in rows:
-            f_uid = int(row[0])
-            if force or _PENDING_REF_USER_NEXT_CHECK.get(f_uid, 0.0) <= now_mono:
-                _PENDING_REF_USER_NEXT_CHECK[f_uid] = now_mono + PENDING_REF_USER_COOLDOWN_SEC
-                eligible.append(row)
-    return eligible
-
-def verify_pending_referrals(ref_id=None, limit=None, force=False):
-    """Checks pending invited users who joined all channels without tapping Verify Joined."""
-    pending = _claim_pending_ref_candidates(ref_id=ref_id, limit=limit, force=force)
-    credited = 0
-    for idx, (f_uid, f_name, f_uname) in enumerate(pending):
-        try:
-            joined, _st, api_err = check_user_channel_membership(f_uid, use_cache=False)
-            if joined and not api_err:
-                tg_obj = SimpleNamespace(first_name=f_name, username=f_uname) if (f_name or f_uname) else None
-                if finalize_pending_referral_if_verified(f_uid, tg_user=tg_obj):
-                    credited += 1
-        except Exception as e:
-            logger.warning("verify_pending_referrals error for uid=%s: %s", f_uid, e)
-        if ref_id is None and idx + 1 < len(pending):
-            time.sleep(0.05)
-    return credited
-
-def check_user_channel_membership(user_id, use_cache=True):
-    """Checks whether user_id is a member of all REQUIRED_CHANNELS.
-
-    Returns (all_joined: bool, statuses: list[dict], api_error: bool).
-    """
-    uid = int(user_id)
-    if uid == ADMIN_ID:
-        return True, [], False
-
-    now_ts = time.time()
-    if use_cache:
-        with _FORCE_SUB_LOCK:
-            cached = _FORCE_SUB_CACHE.get(uid)
-            if cached and cached[0] and now_ts < cached[1]:
-                return True, [], False
-
-    statuses = []
-    all_joined = True
-    api_error = False
-
-    for ch in REQUIRED_CHANNELS:
-        joined = False
-        try:
-            member = bot.get_chat_member(ch["chat_id"], uid)
-            status = getattr(member, "status", None)
-            if status in _VALID_CHAT_MEMBER_STATUSES or (
-                status == "restricted" and bool(getattr(member, "is_member", False))
-            ):
-                joined = True
-        except ApiTelegramException as e:
-            desc = str(e).lower()
-            if "user not found" in desc or "participant_id_invalid" in desc:
-                joined = False
-            else:
-                logger.warning("Force-sub check failed for %s (uid=%s): %s", ch["chat_id"], uid, e)
-                api_error = True
-        except Exception as e:
-            logger.warning("Force-sub unexpected error for %s (uid=%s): %s", ch["chat_id"], uid, e)
-            api_error = True
-
-        if not joined:
-            all_joined = False
-        statuses.append(
-            {
-                "chat_id": ch["chat_id"],
-                "url": ch["url"],
-                "title": ch["title"],
-                "joined": joined,
-            }
-        )
-
-    with _FORCE_SUB_LOCK:
-        if len(_FORCE_SUB_CACHE) > 2000:
-            now_prune = time.time()
-            for k_exp in [k for k, v in _FORCE_SUB_CACHE.items() if v[1] <= now_prune]:
-                _FORCE_SUB_CACHE.pop(k_exp, None)
-        if all_joined and not api_error:
-            _FORCE_SUB_CACHE[uid] = (True, time.time() + FORCE_SUB_CACHE_TTL)
-        else:
-            _FORCE_SUB_CACHE.pop(uid, None)
-
-    return (all_joined and not api_error), statuses, api_error
-
-def build_force_sub_prompt(user_id, lang="en", statuses=None, api_error=False):
-    """Builds the bilingual channel join & verify message and inline keyboard."""
-    if not statuses:
-        statuses = [dict(ch, joined=False) for ch in REQUIRED_CHANNELS]
-
-    lines = []
-    for s in statuses:
-        icon = "✅" if s.get("joined") else "❌"
-        state_lbl = (
-            L(lang, "Joined", "যুক্ত আছেন")
-            if s.get("joined")
-            else L(lang, "Not Joined", "যুক্ত নন")
-        )
-        lines.append(f"{icon} <b>{esc(s['title'])}</b> — <i>{state_lbl}</i>")
-
-    err_note = ""
-    if api_error:
-        err_note = (
-            f"\n\n⚠️ <i>{L(lang, 'Could not verify right now due to a temporary connection issue. Please try again.', 'সাময়িক সংযোগ সমস্যার কারণে যাচাই করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।')}</i>"
-        )
-
-    text = build_header("🔒 <b>CHANNEL VERIFICATION REQUIRED</b>", "🔒 <b>চ্যানেল ভেরিফিকেশন প্রয়োজন</b>", lang) + (
-        f"{L(lang, f'To use this bot, please join all {len(statuses)} official channels below and then tap <b>Verify Joined</b>:', f'বটটি ব্যবহার করতে নিচের {to_bn_digits(len(statuses))}টি অফিশিয়াল চ্যানেলে জয়েন করে <b>জয়েন করেছি (ভেরিফাই)</b> বাটনে চাপ দিন:')}\n\n"
-        f"<blockquote>" + "\n".join(lines) + "</blockquote>" + err_note
-    )
-
-    markup = InlineKeyboardMarkup()
-    for s in statuses:
-        prefix = "✅" if s.get("joined") else "📢"
-        markup.row(
-            pbtn(
-                f"{prefix} {s['title']}",
-                url=s["url"],
-                style="primary" if s.get("joined") else "success",
-            )
-        )
-    markup.row(
-        pbtn(
-            L(lang, "✅ Verify Joined", "✅ জয়েন করেছি (ভেরিফাই)"),
-            callback_data="verify_force_sub",
-            style="success",
-        )
-    )
-    return text, markup
-
-def enforce_force_sub_message(message):
-    """Blocks private message handlers until user joins all REQUIRED_CHANNELS."""
-    uid = message.from_user.id
-    joined, statuses, api_err = check_user_channel_membership(uid, use_cache=True)
-    if joined:
-        if uid != ADMIN_ID:
-            finalize_pending_referral_if_verified(uid, tg_user=getattr(message, "from_user", None))
-        return True
-    user = get_user(uid)
-    lang = get_user_lang(user)
-    text, markup = build_force_sub_prompt(uid, lang=lang, statuses=statuses, api_error=api_err)
-    safe_telegram_call(
-        bot.send_message,
-        message.chat.id,
-        text,
-        reply_markup=markup,
-        reply_to_message_id=getattr(message, "message_id", None),
-        user_id=uid,
-        raise_on_other=False,
-    )
-    return False
-
-def enforce_force_sub_callback(call):
-    """Blocks callback handlers until user joins all REQUIRED_CHANNELS."""
-    uid = call.from_user.id
-    joined, statuses, api_err = check_user_channel_membership(uid, use_cache=True)
-    if joined:
-        if uid != ADMIN_ID:
-            finalize_pending_referral_if_verified(uid, tg_user=getattr(call, "from_user", None))
-        return True
-    user = get_user(uid)
-    lang = get_user_lang(user)
-    try:
-        ui_answer(
-            call.id,
-            L(
-                lang,
-                f"🔒 Please join all {len(REQUIRED_CHANNELS)} channels first!",
-                f"🔒 অনুগ্রহ করে আগে {to_bn_digits(len(REQUIRED_CHANNELS))}টি চ্যানেলে জয়েন করুন!",
-            ),
-            show_alert=True,
-        )
-    except Exception:
-        pass
-    text, markup = build_force_sub_prompt(uid, lang=lang, statuses=statuses, api_error=api_err)
-    render_view(call.message.chat.id, text, reply_markup=markup, message_id=call.message.message_id)
-    return False
-
 _SPAM_LOCK = threading.Lock()
 _SPAM_STATE = {}
 SPAM_BURST_WINDOW_SEC = 10.0
@@ -756,7 +309,7 @@ def check_user_anti_spam(user_id, kind="msg"):
         return True, False
 
 def ensure_private_message(message):
-    """Blocks bot commands in group/supergroup/channel chats and enforces anti-spam + channel membership."""
+    """Blocks bot commands in group/supergroup/channel chats and enforces anti-spam."""
     if getattr(message.chat, "type", None) != "private":
         try:
             bot.reply_to(
@@ -774,11 +327,10 @@ def ensure_private_message(message):
         if not allowed:
             return False
         clear_bot_blocked(message.from_user.id)
-        return enforce_force_sub_message(message)
     return True
 
 def ensure_private_callback(call):
-    """Blocks inline callbacks outside private chats and enforces anti-spam + channel membership."""
+    """Blocks inline callbacks outside private chats and enforces anti-spam."""
     if not call.message or getattr(call.message.chat, "type", None) != "private":
         try:
             ui_answer(call.id, "🔒 Private DM chat only!", show_alert=True)
@@ -795,8 +347,6 @@ def ensure_private_callback(call):
                     pass
             return False
         clear_bot_blocked(call.from_user.id)
-        if getattr(call, "data", None) not in ("verify_force_sub", "close_message"):
-            return enforce_force_sub_callback(call)
     return True
 
 # ================= PER-USER CONCURRENCY & RATE LIMITING =================
@@ -1548,7 +1098,6 @@ BOT_COMMANDS = [
     BotCommand("coins", "Coins Balance & Free MB Store"),
     BotCommand("buy", "Exchange Coins for Free MB"),
     BotCommand("autoclaim", "Auto-Claim Schedule & Settings"),
-    BotCommand("refer", f"Referral Link & {SUBSCRIPTION_DAYS}-Day Plan"),
     BotCommand("login", "Login with Ryze Number"),
     BotCommand("logout", "Logout Account"),
 ]
@@ -3490,8 +3039,6 @@ def evaluate_due_sim_slot(u, now_bst=None):
     """Checks if a SIM account is currently due for auto-claim (supports cross-midnight windows & strict per-slot dedup)."""
     if not u or u.get("bot_blocked") or u.get("auto_claim", 1) == 0:
         return None
-    if not is_subscription_active(u):
-        return None
     if now_bst is None:
         now_bst = datetime.now(BST)
     cur_mins = now_bst.hour * 60 + now_bst.minute
@@ -3618,131 +3165,18 @@ def _execute_claim_batch(items, runner_fn, max_workers=3, min_interval_sec=1.6, 
         "succeeded_items": succeeded_items,
     }
 
-def _build_referral_links(user_id):
-    bot_uname = _get_bot_username()
-    ref_link = f"https://t.me/{bot_uname}?start=ref_{int(user_id)}"
-    share_url = (
-        f"https://t.me/share/url?url={quote(ref_link, safe='')}"
-        f"&text={quote('Ryze Daily Free 165K Coins Auto-Claim Bot!')}"
-    )
-    return ref_link, share_url
-
-def expire_overdue_subscriptions(now_ts=None):
-    """Automatically logs out non-admin users whose 30-day subscription has expired."""
-    now_val = int(now_ts if now_ts is not None else time.time())
-    with closing(get_db_connection()) as conn:
-        c = conn.cursor()
-        c.execute(f"""
-            SELECT {_USER_COLUMNS}
-            FROM users
-            WHERE user_id != ?
-              AND access_token IS NOT NULL AND access_token != ''
-              AND COALESCE(admin_approved, 0) = 0
-              AND COALESCE(sub_expires_at, 0) <= ?
-        """, (ADMIN_ID, now_val))
-        expired_rows = c.fetchall()
-
-    expired_users = [_row_to_user_dict(r) for r in expired_rows]
-    count = 0
-    for u in expired_users:
-        uid = u["user_id"]
-        lang = get_user_lang(u)
-        old_msisdn = u.get("msisdn") or "N/A"
-        handle_user_logout(uid)
-        count += 1
-        if u.get("bot_blocked"):
-            continue
-        fresh_u = get_user(uid) or u
-        total, cycle, rem, _exp = get_referral_progress(fresh_u)
-        ref_link, share_url = _build_referral_links(uid)
-        days_bn = to_bn_digits(SUBSCRIPTION_DAYS)
-        msg_txt = build_header(
-            f"⏰ <b>{SUBSCRIPTION_DAYS}-DAY SUBSCRIPTION EXPIRED</b>",
-            f"⏰ <b>{days_bn} দিনের সাবস্ক্রিপশন শেষ হয়েছে</b>",
-            lang,
-        ) + (
-            f"<blockquote>"
-            f"📱 <b>{L(lang, 'Logged Out Number', 'লগআউট হওয়া নম্বর')}:</b> <code>{esc(old_msisdn)}</code>\n"
-            f"🔒 <b>{L(lang, 'Status', 'স্ট্যাটাস')}:</b> {L(lang, f'Auto-logged out after {SUBSCRIPTION_DAYS} days', f'{days_bn} দিন পূর্ণ হওয়ায় স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে')}\n"
-            f"👥 <b>{L(lang, 'Renewal Progress', 'রিনিউ প্রোগ্রেস')}:</b> <code>{cycle}/{REQUIRED_REFERRALS}</code> "
-            f"<i>({L(lang, f'{rem} more referrals needed', f'আরও {to_bn_digits(rem)}টি রেফার প্রয়োজন')})</i>\n\n"
-            f"📌 <b>{L(lang, 'Your Referral Link', 'আপনার রেফারেল লিংক')}:</b>\n<code>{esc(ref_link)}</code>"
-            f"</blockquote>\n\n"
-            f"💡 <i>{L(lang, f'Invite {REQUIRED_REFERRALS} friends (who join the channels) to unlock another {SUBSCRIPTION_DAYS} days of Login & Auto-Claim!', f'আবার {days_bn} দিনের লগইন ও অটো-ক্লেইম চালু করতে {to_bn_digits(REQUIRED_REFERRALS)} জন বন্ধুকে আপনার লিংক থেকে চ্যানেলে জয়েন করান!')}</i>"
-        )
-        mk = InlineKeyboardMarkup()
-        mk.row(pbtn(L(lang, "🚀 Share Invite Link", "🚀 ইনভাইট লিংক শেয়ার করুন"), url=share_url, style="success"))
-        mk.row(pbtn(L(lang, "🔄 Check Progress", "🔄 প্রোগ্রেস দেখুন"), callback_data="refer_menu", style="primary"))
-        safe_telegram_call(bot.send_message, uid, msg_txt, reply_markup=mk, user_id=uid, raise_on_other=False)
-    if count:
-        logger.info("Auto-logged out %d user(s) due to %d-day subscription expiry.", count, SUBSCRIPTION_DAYS)
-    return count
-
-def upgrade_existing_referral_subscriptions(old_days=30, target_days=SUBSCRIPTION_DAYS, notify_users=False):
-    """Extends active referral-unlocked users from old_days (30) to target_days (90) idempotently."""
-    delta_days = int(target_days) - int(old_days)
-    if delta_days <= 0:
-        return 0
-    now_val = int(time.time())
-    with closing(get_db_connection()) as conn:
-        c = conn.cursor()
-        c.execute(f"""
-            SELECT {_USER_COLUMNS}
-            FROM users
-            WHERE user_id != ?
-              AND COALESCE(admin_approved, 0) = 0
-              AND COALESCE(referrals_consumed, 0) >= ?
-              AND COALESCE(sub_expires_at, 0) > ?
-        """, (ADMIN_ID, REQUIRED_REFERRALS, now_val))
-        rows = c.fetchall()
-
-    upgraded = 0
-    for row in rows:
-        u = _row_to_user_dict(row)
-        uid = u["user_id"]
-        cycles = _as_int(u.get("referrals_consumed"), 0) // REQUIRED_REFERRALS
-        if cycles <= 0:
-            continue
-        cur_exp = _as_int(u.get("sub_expires_at"), 0)
-        # Skip if already upgraded beyond the legacy old_days ceiling
-        max_legacy_exp = now_val + cycles * (int(old_days) + 5) * 86400
-        if cur_exp > max_legacy_exp:
-            continue
-        new_exp = cur_exp + cycles * delta_days * 86400
-        save_user(uid, _sync_sim=False, sub_expires_at=new_exp)
-        upgraded += 1
-        if notify_users and not u.get("bot_blocked"):
-            lang = get_user_lang(u)
-            exp_str = _format_sub_expiry_str(new_exp, lang)
-            days_bn = to_bn_digits(target_days)
-            msg_txt = (
-                f"🎉 <b>{L(lang, f'Subscription Upgraded to {target_days} Days!', f'আপনার সাবস্ক্রিপশন {days_bn} দিনে উন্নীত হয়েছে!')}</b>\n\n"
-                f"<blockquote>"
-                f"📅 <b>{L(lang, 'New Valid Until', 'নতুন মেয়াদ')}:</b> <code>{esc(exp_str)}</code>"
-                f"</blockquote>"
-            )
-            safe_telegram_call(bot.send_message, uid, msg_txt, user_id=uid, raise_on_other=False)
-    flush_backup_to_disk_now()
-    return upgraded
-
 def auto_claim_worker():
-    """Runs continuously in background, enforcing 90-day expiry and triggering daily auto-claim."""
+    """Runs continuously in background, triggering daily auto-claim."""
     time.sleep(20)
-    last_ref_sweep = 0.0
     while True:
         try:
-            now_mono = time.monotonic()
-            if (now_mono - last_ref_sweep) >= 120.0:
-                verify_pending_referrals()
-                last_ref_sweep = now_mono
-            expire_overdue_subscriptions()
             now_bst = datetime.now(BST)
             current_date_str = now_bst.strftime("%Y-%m-%d")
             current_hour = now_bst.hour
             current_minute = now_bst.minute
 
             # 1. Collect due SIM accounts (deduped via last_auto_slot, cross-midnight safe)
-            sims = [s for s in get_all_active_sim_accounts() if is_subscription_active(s)]
+            sims = get_all_active_sim_accounts()
             due_tasks = []
             batch_title = ""
             for sim in sims:
@@ -3878,7 +3312,7 @@ def token_auto_refresh_worker():
             now_ts = time.time()
             sims = [
                 s for s in get_all_active_sim_accounts()
-                if is_subscription_active(s, now_ts=now_ts) and sim_needs_token_refresh(s, now_ts=now_ts)
+                if sim_needs_token_refresh(s, now_ts=now_ts)
             ]
             refreshed = 0
             failed = 0
@@ -3922,7 +3356,7 @@ def api_buy_with_coin(user, pack_id, product_code, price_raw):
 
 # ================= UI & MENUS =================
 def handle_user_logout(user_id, msisdn=None):
-    """Logs out user_id cleanly (single-SIM per account) while preserving referral & subscription fields."""
+    """Logs out user_id cleanly (single-SIM per account)."""
     with get_user_lock(user_id):
         try:
             with closing(get_db_connection()) as conn:
@@ -4029,65 +3463,6 @@ def logout_all_non_admin_users():
     logger.info("Reset non-admin sessions complete: cleared %d user(s); ADMIN_ID=%s preserved.", len(cleared_ids), ADMIN_ID)
     return len(cleared_ids)
 
-def show_referral_view(chat_id, user, message_id=None, gate_notice=False, expired_notice=False, reply_to_message_id=None):
-    uid = user["user_id"] if user else chat_id
-    lang = get_user_lang(user)
-    total, cycle, rem, sub_exp = get_referral_progress(user)
-    ref_link, share_url = _build_referral_links(uid)
-    is_admin = int(uid) == ADMIN_ID
-    is_admin_approved = bool(user and _as_int(user.get("admin_approved"), 0) == 1)
-    sub_active = is_subscription_active(user)
-    is_logged_in = bool(user and user.get("access_token") and user.get("msisdn"))
-
-    if is_admin:
-        plan_line = f"🔓 <b>{L(lang, 'Plan Status', 'প্ল্যান স্ট্যাটাস')}:</b> 🟢 {L(lang, 'Admin Unlimited', 'অ্যাডমিন আনলিমিটেড')}"
-    elif is_admin_approved:
-        plan_line = f"🔓 <b>{L(lang, 'Plan Status', 'প্ল্যান স্ট্যাটাস')}:</b> 🟢 {L(lang, 'Admin Approved (No Referrals Needed)', 'অ্যাডমিন অনুমোদিত (রেফার ছাড়াই সক্রিয়)')}"
-    elif sub_active:
-        days_left = _sub_remaining_days(sub_exp)
-        exp_str = _format_sub_expiry_str(sub_exp, lang)
-        plan_line = (
-            f"🔓 <b>{L(lang, 'Plan Status', 'প্ল্যান স্ট্যাটাস')}:</b> 🟢 {L(lang, f'Active ({days_left}d left)', f'সক্রিয় ({to_bn_digits(days_left)} দিন বাকি)')}\n"
-            f"📅 <b>{L(lang, 'Valid Until', 'মেয়াদ')}:</b> <code>{esc(exp_str)}</code>"
-        )
-    else:
-        plan_line = (
-            f"🔒 <b>{L(lang, 'Plan Status', 'প্ল্যান স্ট্যাটাস')}:</b> 🔴 "
-            f"{L(lang, f'Locked ({rem} more referrals needed)', f'লক করা ({to_bn_digits(rem)}টি রেফার বাকি)')}"
-        )
-
-    days_bn = to_bn_digits(SUBSCRIPTION_DAYS)
-    notice_banner = ""
-    if expired_notice:
-        notice_banner = (
-            f"⏰ <b>{L(lang, f'Your {SUBSCRIPTION_DAYS}-day subscription expired and your account was logged out.', f'আপনার {days_bn} দিনের সাবস্ক্রিপশন শেষ হওয়ায় অ্যাকাউন্ট লগআউট হয়েছে।')}</b>\n"
-            f"{L(lang, f'Invite {rem} more friend(s) below to unlock another {SUBSCRIPTION_DAYS} days!', f'আবার {days_bn} দিনের জন্য আনলক করতে আরও {to_bn_digits(rem)} জন বন্ধুকে রেফার করুন!')}\n\n"
-        )
-    elif gate_notice and not sub_active:
-        notice_banner = (
-            f"🔒 <b>{L(lang, f'Login requires {REQUIRED_REFERRALS} verified referrals ({cycle}/{REQUIRED_REFERRALS} done).', f'নম্বর লগইন করতে {to_bn_digits(REQUIRED_REFERRALS)}টি ভেরিফাইড রেফার লাগবে ({to_bn_digits(cycle)}/{to_bn_digits(REQUIRED_REFERRALS)} সম্পন্ন)।')}</b>\n\n"
-        )
-
-    text = build_header(f"👥 <b>REFERRAL & {SUBSCRIPTION_DAYS}-DAY PLAN</b>", f"👥 <b>রেফারেল ও {days_bn}-দিনের প্ল্যান</b>", lang) + notice_banner + (
-        f"<blockquote>"
-        f"{plan_line}\n"
-        f"👥 <b>{L(lang, 'Current Cycle', 'বর্তমান টার্গেট')}:</b> <code>{cycle}/{REQUIRED_REFERRALS}</code> "
-        f"<i>({L(lang, f'{rem} left', f'{to_bn_digits(rem)} বাকি')})</i>\n"
-        f"📊 <b>{L(lang, 'Total Verified Referrals', 'মোট ভেরিফাইড রেফার')}:</b> <code>{total}</code>\n\n"
-        f"📌 <b>{L(lang, 'Your Personal Referral Link', 'আপনার ব্যক্তিগত রেফারেল লিংক')}:</b>\n"
-        f"<code>{esc(ref_link)}</code>"
-        f"</blockquote>\n\n"
-        f"💡 <i>{L(lang, f'Referrals count only after your friend starts the bot and joins all {len(REQUIRED_CHANNELS)} channels. Every {REQUIRED_REFERRALS} referrals unlocks {SUBSCRIPTION_DAYS} days (3 months) of Login & Auto-Claim.', f'আপনার বন্ধু বট স্টার্ট করে {to_bn_digits(len(REQUIRED_CHANNELS))}টি চ্যানেলে জয়েন করলেই রেফারেল গণ্য হবে। প্রতি {to_bn_digits(REQUIRED_REFERRALS)}টি রেফারে {days_bn} দিনের (৩ মাস) লগইন ও অটো-ক্লেইম পাবেন।')}</i>"
-    )
-
-    markup = InlineKeyboardMarkup()
-    markup.row(pbtn(L(lang, "🚀 Share Referral Link", "🚀 রেফারেল লিংক শেয়ার করুন"), url=share_url, style="success"))
-    markup.row(pbtn(L(lang, "🔄 Refresh Progress", "🔄 প্রোগ্রেস রিফ্রেশ"), callback_data="refer_menu", style="primary"))
-    if sub_active and not is_logged_in:
-        markup.row(pbtn(L(lang, "🔑 Login Ryze Account", "🔑 Ryze অ্যাকাউন্ট লগইন"), callback_data="start_login", style="success"))
-    add_footer_buttons(markup, lang=lang)
-    render_view(chat_id, text, reply_markup=markup, message_id=message_id, reply_to_message_id=reply_to_message_id)
-
 def _render_single_login_blocked(chat_id, user, message_id=None, reply_to_message_id=None):
     lang = get_user_lang(user)
     phone = esc((user or {}).get("msisdn") or "N/A")
@@ -4103,15 +3478,10 @@ def _render_single_login_blocked(chat_id, user, message_id=None, reply_to_messag
     add_footer_buttons(markup, lang=lang)
     render_view(chat_id, text, reply_markup=markup, message_id=message_id, reply_to_message_id=reply_to_message_id)
 
-def _ensure_logged_in_and_subscribed(chat_id, user_id, user, message_id=None):
-    """Verifies user is logged in AND (for non-admin) still within active 30-day pass."""
+def _ensure_logged_in(chat_id, user_id, user, message_id=None):
+    """Verifies user has an active Ryze session."""
     if not user or not user.get("access_token"):
         send_login_required(chat_id, message_id=message_id, user_id=user_id, user=user)
-        return False
-    if not is_subscription_active(user):
-        handle_user_logout(user_id)
-        fresh = get_user(user_id)
-        show_referral_view(chat_id, fresh, message_id=message_id, expired_notice=True)
         return False
     return True
 
@@ -4119,9 +3489,6 @@ def send_login_required(chat_id, message_id=None, user_id=None, user=None):
     target_uid = user_id if user_id is not None else chat_id
     if user is None:
         user = get_user(target_uid)
-    if not is_subscription_active(user):
-        show_referral_view(chat_id, user, message_id=message_id, gate_notice=True)
-        return
     lang = get_user_lang(user)
     text = build_header("📱 <b>RYZE AUTOMATION HUB</b>", "📱 <b>RYZE অটোমেশন হাব</b>", lang) + (
         "<blockquote>"
@@ -4140,7 +3507,6 @@ def build_main_menu(user=None):
     markup = InlineKeyboardMarkup()
     is_logged_in = bool(user and user.get("access_token"))
     lang = get_user_lang(user)
-    uid = (user or {}).get("user_id") or 0
 
     if is_logged_in:
         markup.row(pbtn(
@@ -4154,37 +3520,13 @@ def build_main_menu(user=None):
         )
         markup.row(
             pbtn(L(lang, "⏰ Auto-Claim", "⏰ অটো-ক্লেইম"), callback_data="autoclaim_menu", style="primary"),
-            pbtn(L(lang, "👥 Refer & Plan", "👥 রেফার ও প্ল্যান"), callback_data="refer_menu", style="primary")
+            pbtn(L(lang, "🚪 Logout", "🚪 লগআউট"), callback_data="logout_prompt", style="danger")
         )
-        markup.row(pbtn(L(lang, "🚪 Logout", "🚪 লগআউট"), callback_data="logout_prompt", style="danger"))
-    elif is_subscription_active(user):
+    else:
         markup.row(pbtn(
             L(lang, "🔑 Login Ryze Account", "🔑 Ryze অ্যাকাউন্ট লগইন"),
             callback_data="start_login",
             style="success"
-        ))
-        markup.row(pbtn(
-            L(lang, "👥 Refer & Plan", "👥 রেফার ও প্ল্যান"),
-            callback_data="refer_menu",
-            style="primary"
-        ))
-    else:
-        _total, cycle, rem, _exp = get_referral_progress(user)
-        _ref_link, share_url = _build_referral_links(uid)
-        markup.row(pbtn(
-            L(lang, "🚀 Share Invite Link", "🚀 ইনভাইট লিংক শেয়ার করুন"),
-            url=share_url,
-            style="success"
-        ))
-        markup.row(pbtn(
-            L(lang, f"🔄 Check Referrals ({cycle}/{REQUIRED_REFERRALS})", f"🔄 রেফারেল দেখুন ({to_bn_digits(cycle)}/{to_bn_digits(REQUIRED_REFERRALS)})"),
-            callback_data="refer_menu",
-            style="primary"
-        ))
-        markup.row(pbtn(
-            L(lang, f"🔒 Login ({rem} Referrals Left)", f"🔒 লগইন ({to_bn_digits(rem)}টি রেফার বাকি)"),
-            callback_data="start_login",
-            style="primary"
         ))
     return markup
 
@@ -4208,21 +3550,9 @@ def show_autoclaim_view(chat_id, user, message_id=None):
         else f"<i>(Runs once daily at {sched_compact} while auto-claim is active)</i>"
     )
 
-    d_left = _sub_remaining_days(user.get("sub_expires_at"))
-    sub_exp_str = _format_sub_expiry_str(user.get("sub_expires_at"), lang)
-    sub_badge = (
-        f"🟢 {L(lang, 'Admin Unlimited', 'অ্যাডমিন আনলিমিটেড')}"
-        if int(user.get("user_id") or 0) == ADMIN_ID
-        else (
-            f"🟢 {L(lang, 'Admin Approved', 'অ্যাডমিন অনুমোদিত')}"
-            if _as_int(user.get("admin_approved"), 0) == 1
-            else f"🟢 {L(lang, f'{d_left}d left', f'{to_bn_digits(d_left)} দিন বাকি')} (<code>{esc(sub_exp_str)}</code>)"
-        )
-    )
     text = build_header("⏰ <b>DAILY AUTO-CLAIM SCHEDULER</b>", "⏰ <b>ডেইলি অটো-ক্লেইম সেটিংস</b>", lang) + (
         f"📱 <b>{L(lang, 'SIM', 'সিম নম্বর')}:</b> <code>{esc(user.get('msisdn', 'N/A'))}</code>\n"
         f"⚙️ <b>{L(lang, 'Status', 'স্ট্যাটাস')}:</b> {status_badge}\n"
-        f"📅 <b>{L(lang, 'Subscription', 'সাবস্ক্রিপশন')}:</b> {sub_badge}\n"
         f"🕒 <b>{L(lang, 'Last Auto-Run', 'শেষ অটো-রান')}:</b> <code>{esc(last_run)}</code>\n\n"
         f"<blockquote>"
         f"📅 <b>{L(lang, 'Scheduled Time', 'নির্ধারিত সময়')}:</b>\n"
@@ -4316,9 +3646,8 @@ def _ensure_login_flow_eligible(
     message_id=None,
     call_id=None,
     reply_to_message_id=None,
-    check_pending_refs=True,
 ):
-    """Checks 1-SIM login limit and active access; clears stale OTP state and renders gate if blocked."""
+    """Checks 1-SIM login limit; clears stale OTP state if already logged in."""
     lang = get_user_lang(user)
 
     def _ans(msg_txt):
@@ -4336,31 +3665,6 @@ def _ensure_login_flow_eligible(
         _render_single_login_blocked(chat_id, user, message_id=message_id, reply_to_message_id=reply_to_message_id)
         return False, user
 
-    if check_pending_refs and not is_subscription_active(user):
-        verify_pending_referrals(ref_id=user_id)
-        user = get_user(user_id)
-
-    if not is_subscription_active(user):
-        if user and (user.get("state") is not None or user.get("otp_token") is not None):
-            save_user(user_id, _sync_sim=False, state=None, otp_token=None)
-            user = get_user(user_id)
-        _total, cycle, rem, _exp = get_referral_progress(user)
-        _ans(
-            L(
-                lang,
-                f"Invite {rem} more friend(s) to unlock login ({cycle}/{REQUIRED_REFERRALS})!",
-                f"লগইন আনলক করতে আরও {to_bn_digits(rem)}টি রেফার প্রয়োজন ({to_bn_digits(cycle)}/{to_bn_digits(REQUIRED_REFERRALS)})!",
-            )
-        )
-        show_referral_view(
-            chat_id,
-            user or {"user_id": user_id, "language": lang},
-            message_id=message_id,
-            gate_notice=True,
-            reply_to_message_id=reply_to_message_id,
-        )
-        return False, user
-
     return True, user
 
 def show_login_prompt(chat_id, user, message_id=None, reply_to_message_id=None):
@@ -4371,7 +3675,6 @@ def show_login_prompt(chat_id, user, message_id=None, reply_to_message_id=None):
         user,
         message_id=message_id,
         reply_to_message_id=reply_to_message_id,
-        check_pending_refs=False,
     )
     if not ok:
         return
@@ -4411,7 +3714,7 @@ def cmd_logout(message):
         return
     user_id = message.from_user.id
     user = get_user(user_id)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     show_logout_prompt(message.chat.id, user, reply_to_message_id=message.message_id)
 
@@ -4424,22 +3727,7 @@ def cmd_login(message):
     if not user:
         save_user(user_id, first_name=message.from_user.first_name, username=message.from_user.username)
         user = get_user(user_id)
-    if not is_subscription_active(user):
-        verify_pending_referrals(ref_id=user_id)
-        user = get_user(user_id)
     show_login_prompt(message.chat.id, user, reply_to_message_id=message.message_id)
-
-@bot.message_handler(commands=["refer", "invite", "ref"])
-def cmd_refer(message):
-    if not ensure_private_message(message):
-        return
-    user_id = message.from_user.id
-    verify_pending_referrals(ref_id=user_id)
-    user = get_user(user_id)
-    if not user:
-        save_user(user_id, _sync_sim=False, first_name=message.from_user.first_name, username=message.from_user.username)
-        user = get_user(user_id)
-    show_referral_view(message.chat.id, user, reply_to_message_id=message.message_id)
 
 def _days_until_expiry(exp_str):
     """Parses expiry date strings from Ryze /api/v1/me and returns remaining integer days in BST."""
@@ -4698,7 +3986,7 @@ def cmd_autoclaim(message):
         return
     user_id = message.from_user.id
     user = get_user(user_id)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     show_autoclaim_view(message.chat.id, user)
 
@@ -4714,7 +4002,7 @@ def cmd_coins(message):
         return
     user_id = message.from_user.id
     user = get_user(user_id)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     show_coins_menu_view(message.chat.id, user, reply_to_message_id=message.message_id)
 
@@ -4724,7 +4012,7 @@ def cmd_buy(message):
         return
     user_id = message.from_user.id
     user = get_user(user_id)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     show_coin_store_view(message.chat.id, user, reply_to_message_id=message.message_id)
 
@@ -4806,7 +4094,7 @@ def cmd_claim(message):
     user_id = message.from_user.id
     user = get_user(user_id)
     lang = get_user_lang(user)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     if not acquire_user_op("claim", user_id):
         ui_send(message.chat.id, L(
@@ -4863,7 +4151,7 @@ def cmd_balance(message):
         return
     user_id = message.from_user.id
     user = get_user(user_id)
-    if not _ensure_logged_in_and_subscribed(message.chat.id, user_id, user):
+    if not _ensure_logged_in(message.chat.id, user_id, user):
         return
     show_coin_balance_view(message.chat.id, user)
 
@@ -4879,15 +4167,6 @@ def build_main_menu_text(user):
         )
         title = L(lang, "🤖 <b>RYZE AUTOMATION HUB</b>", "🤖 <b>RYZE অটোমেশন হাব</b>")
         uid_val = user["user_id"]
-        if int(uid_val) == ADMIN_ID:
-            plan_txt = f"🟢 <b>{L(lang, 'Admin', 'অ্যাডমিন')}</b>"
-        elif _as_int(user.get("admin_approved"), 0) == 1:
-            plan_txt = f"🟢 <b>{L(lang, 'Approved', 'অনুমোদিত')}</b>"
-        elif is_subscription_active(user):
-            d_left = _sub_remaining_days(user.get("sub_expires_at"))
-            plan_txt = f"🟢 <b>{L(lang, f'{d_left}d Active', f'{to_bn_digits(d_left)} দিন বাকি')}</b>"
-        else:
-            plan_txt = f"🔴 <b>{L(lang, 'Expired', 'মেয়াদ শেষ')}</b>"
 
         return (
             f"{title}\n{HUB_DIVIDER}\n\n"
@@ -4895,54 +4174,18 @@ def build_main_menu_text(user):
             f"📱 <b>{L(lang, 'Number', 'নম্বর')}:</b> <b><code>{esc(user['msisdn'])}</code></b>\n\n"
             f"🪙 <b>{L(lang, 'Coins', 'কয়েন')}:</b> <b><code>{coins:,}</code></b>\n\n"
             f"⏰ <b>{L(lang, 'Auto-Claim', 'অটো-ক্লেইম')}:</b> {auto_status}\n\n"
-            f"📅 <b>{L(lang, 'Plan', 'প্ল্যান')}:</b> {plan_txt}\n\n"
             f"✨ <b>{L(lang, 'Choose an option below:', 'নিচের মেনু থেকে একটি অপশন বেছে নিন:')}</b>"
         )
 
-    if is_subscription_active(user):
-        is_admin = bool(user and int(user.get("user_id") or 0) == ADMIN_ID)
-        is_admin_approved = bool(user and _as_int(user.get("admin_approved"), 0) == 1)
-        plan_note = (
-            L(lang, "Admin Unlimited Access", "অ্যাডমিন আনলিমিটেড অ্যাক্সেস")
-            if is_admin
-            else (
-                L(lang, "Admin Approved (No Referrals Needed)", "অ্যাডমিন অনুমোদিত (রেফার ছাড়াই লগইন সক্রিয়)")
-                if is_admin_approved
-                else L(
-                    lang,
-                    f"{SUBSCRIPTION_DAYS}-Day Pass Active ({_sub_remaining_days((user or {}).get('sub_expires_at'))}d left)",
-                    f"{to_bn_digits(SUBSCRIPTION_DAYS)}-দিনের প্ল্যান সক্রিয় ({to_bn_digits(_sub_remaining_days((user or {}).get('sub_expires_at')))} দিন বাকি)",
-                )
-            )
-        )
-        return build_header("🤖 <b>RYZE AUTOMATION HUB</b>", "🤖 <b>RYZE অটোমেশন হাব</b>", lang) + (
-            "<blockquote>"
-            f"🔓 <b>{L(lang, 'Status', 'স্ট্যাটাস')}:</b> {L(lang, 'Unlocked & Ready to Login', 'লগইনের জন্য প্রস্তুত')}\n"
-            f"📅 <b>{L(lang, 'Plan', 'প্ল্যান')}:</b> <code>{esc(plan_note)}</code>\n\n"
-            f"{L(lang, 'Log in with 1 Ryze number to enable daily automatic coin claims (up to 165K+ Coins with spins & 7-day milestones) and the free MB store.', 'দৈনিক অটোমেটিক কয়েন ক্লেইম (স্পিন ও ৭-দিনের মাইলস্টোনসহ সর্বোচ্চ ১৬৫K+ কয়েন) এবং ফ্রি এমবি স্টোর ব্যবহার করতে আপনার ১টি Ryze নম্বর দিয়ে লগইন করুন।')}"
-            "</blockquote>\n\n"
-            f"👉 {L(lang, 'Tap <b>Login Ryze Account</b> below to get started.', 'শুরু করতে নিচের <b>Ryze অ্যাকাউন্ট লগইন</b> বাটনে ট্যাপ করুন।')}"
-        )
-
-    uid = (user or {}).get("user_id") or 0
-    total, cycle, rem, _exp = get_referral_progress(user)
-    ref_link, _share_url = _build_referral_links(uid)
     return build_header("🤖 <b>RYZE AUTOMATION HUB</b>", "🤖 <b>RYZE অটোমেশন হাব</b>", lang) + (
         "<blockquote>"
-        f"🔒 <b>{L(lang, 'Status', 'স্ট্যাটাস')}:</b> {L(lang, '5 Referrals Required to Login', 'লগইন করতে ৫টি রেফার প্রয়োজন')}\n"
-        f"👥 <b>{L(lang, 'Progress', 'অগ্রগতি')}:</b> <code>{cycle}/{REQUIRED_REFERRALS}</code> "
-        f"<i>({L(lang, f'{rem} more needed', f'আরও {to_bn_digits(rem)}টি বাকি')})</i>\n"
-        f"📊 <b>{L(lang, 'Total Referrals', 'মোট রেফার')}:</b> <code>{total}</code>\n\n"
-        f"📌 <b>{L(lang, 'Your Referral Link', 'আপনার রেফারেল লিংক')}:</b>\n"
-        f"<code>{esc(ref_link)}</code>"
+        f"{L(lang, 'Log in with your Ryze number to enable daily automatic coin claims (up to 165K+ Coins with spins & 7-day milestones) and the free MB store.', 'দৈনিক অটোমেটিক কয়েন ক্লেইম (স্পিন ও ৭-দিনের মাইলস্টোনসহ সর্বোচ্চ ১৬৫K+ কয়েন) এবং ফ্রি এমবি স্টোর ব্যবহার করতে আপনার Ryze নম্বর দিয়ে লগইন করুন।')}"
         "</blockquote>\n\n"
-        f"💡 <i>{L(lang, f'Invite {REQUIRED_REFERRALS} friends who join all {len(REQUIRED_CHANNELS)} channels to unlock Login + {SUBSCRIPTION_DAYS} Days (3 Months) of Auto-Claim.', f'{to_bn_digits(REQUIRED_REFERRALS)} জন বন্ধুকে আপনার লিংক থেকে {to_bn_digits(len(REQUIRED_CHANNELS))}টি চ্যানেলেই জয়েন করালেই লগইন ও {to_bn_digits(SUBSCRIPTION_DAYS)} দিনের (৩ মাস) অটো-ক্লেইম চালু হবে।')}</i>"
+        f"👉 {L(lang, 'Tap <b>Login Ryze Account</b> below to get started.', 'শুরু করতে নিচের <b>Ryze অ্যাকাউন্ট লগইন</b> বাটনে ট্যাপ করুন।')}"
     )
 
 @bot.message_handler(commands=["start", "menu"])
 def cmd_start(message):
-    if getattr(message.chat, "type", None) == "private" and getattr(message, "from_user", None):
-        _capture_pending_referral(message.from_user.id, getattr(message, "text", ""), message.from_user)
     if not ensure_private_message(message):
         return
     user_id = message.from_user.id
@@ -4987,12 +4230,6 @@ def handle_callbacks(call):
             _safe_answer(L(lang, "Please log in first!", "দয়া করে আগে লগইন করুন!"), show_alert=True)
             send_login_required(call.message.chat.id, call.message.message_id, user_id=user_id, user=user)
             return False
-        if not is_subscription_active(user):
-            _safe_answer(L(lang, f"{SUBSCRIPTION_DAYS}-day plan expired!", f"{to_bn_digits(SUBSCRIPTION_DAYS)} দিনের মেয়াদ শেষ!"), show_alert=True)
-            handle_user_logout(user_id)
-            fresh = get_user(user_id)
-            show_referral_view(call.message.chat.id, fresh, message_id=call.message.message_id, expired_notice=True)
-            return False
         return True
 
     if data == "close_message":
@@ -5001,47 +4238,6 @@ def handle_callbacks(call):
             bot.delete_message(call.message.chat.id, call.message.message_id)
         except Exception:
             pass
-        return
-
-    elif data == "verify_force_sub":
-        joined, statuses, api_err = check_user_channel_membership(user_id, use_cache=False)
-        if not joined:
-            if api_err:
-                _safe_answer(
-                    L(lang, "⚠️ Verification failed temporarily. Please try again!", "⚠️ সাময়িকভাবে যাচাই করা যায়নি, একটু পর আবার চেষ্টা করুন!"),
-                    show_alert=True,
-                )
-            else:
-                missing_names = ", ".join(s["title"] for s in statuses if not s.get("joined"))
-                _safe_answer(
-                    L(
-                        lang,
-                        f"❌ Still not joined: {missing_names}",
-                        f"❌ এখনো জয়েন করেননি: {missing_names}",
-                    ),
-                    show_alert=True,
-                )
-            prompt_text, prompt_markup = build_force_sub_prompt(user_id, lang=lang, statuses=statuses, api_error=api_err)
-            render_view(call.message.chat.id, prompt_text, reply_markup=prompt_markup, message_id=call.message.message_id)
-            return
-        _safe_answer(L(lang, "✅ Verified! Welcome!", "✅ ভেরিফাই সফল! স্বাগতম!"))
-        if int(user_id) != ADMIN_ID:
-            finalize_pending_referral_if_verified(user_id, tg_user=call.from_user)
-        save_user(
-            user_id,
-            _sync_sim=False,
-            state=None,
-            otp_token=None,
-            first_name=call.from_user.first_name,
-            username=call.from_user.username,
-        )
-        user = get_user(user_id)
-        render_view(
-            call.message.chat.id,
-            build_main_menu_text(user),
-            reply_markup=build_main_menu(user),
-            message_id=call.message.message_id,
-        )
         return
 
     elif data == "stop_notifications":
@@ -5081,25 +4277,8 @@ def handle_callbacks(call):
         if user and (user.get("state") is not None or user.get("otp_token") is not None):
             save_user(user_id, _sync_sim=False, state=None, otp_token=None)
             user = get_user(user_id)
-        if not is_subscription_active(user):
-            verify_pending_referrals(ref_id=user_id)
-            user = get_user(user_id)
         text = build_main_menu_text(user)
         render_view(call.message.chat.id, text, reply_markup=build_main_menu(user), message_id=call.message.message_id)
-
-    elif data == "refer_menu":
-        _safe_answer()
-        verify_pending_referrals(ref_id=user_id)
-        user = get_user(user_id)
-        if not user:
-            save_user(
-                user_id,
-                _sync_sim=False,
-                first_name=call.from_user.first_name,
-                username=call.from_user.username,
-            )
-            user = get_user(user_id)
-        show_referral_view(call.message.chat.id, user, message_id=call.message.message_id)
 
     elif data == "start_login":
         ok, user = _ensure_login_flow_eligible(
@@ -5471,25 +4650,6 @@ def handle_callbacks(call):
         ui_answer(call.id, "Auto-Claim resumed!" if new_state else "Auto-Claim paused!")
         show_admin_user_view(call.message.chat.id, str(target_uid), message_id=call.message.message_id)
 
-    elif data.startswith("admin_uallow_") or data.startswith("admin_urevoke_"):
-        if call.from_user.id != ADMIN_ID:
-            ui_answer(call.id, "Unauthorized", show_alert=True)
-            return
-        approved = data.startswith("admin_uallow_")
-        prefix = "admin_uallow_" if approved else "admin_urevoke_"
-        try:
-            target_uid = int(data[len(prefix):])
-        except Exception:
-            ui_answer(call.id, "Invalid user ID", show_alert=True)
-            return
-        set_user_admin_login_permission(target_uid, approved=approved, notify_user=True)
-        ui_answer(
-            call.id,
-            "✅ Login permission granted!" if approved else "🔒 Login permission revoked!",
-            show_alert=True,
-        )
-        show_admin_user_view(call.message.chat.id, str(target_uid), message_id=call.message.message_id)
-
     elif data == "admin_claim_all_users":
         if call.from_user.id != ADMIN_ID:
             ui_answer(call.id, "Unauthorized", show_alert=True)
@@ -5682,48 +4842,6 @@ def _find_admin_user_by_query(query_str):
                 return get_user(r2[0])
     return None
 
-def set_user_admin_login_permission(target_uid, approved=True, notify_user=True):
-    """Grants or revokes referral-free login access for target_uid."""
-    uid = int(target_uid)
-    flag = 1 if approved else 0
-    save_user(uid, _sync_sim=False, admin_approved=flag)
-    u = get_user(uid)
-    lang = get_user_lang(u)
-    if not flag and uid != ADMIN_ID:
-        if u and u.get("access_token") and not is_subscription_active(u):
-            handle_user_logout(uid)
-            u = get_user(uid)
-    if notify_user and uid != ADMIN_ID and not (u and u.get("bot_blocked")):
-        if flag:
-            is_logged_in = bool(u and u.get("access_token"))
-            txt = build_header(
-                "🔓 <b>LOGIN ACCESS GRANTED BY ADMIN</b>",
-                "🔓 <b>অ্যাডমিন আপনার লগইন অনুমতি দিয়েছেন</b>",
-                lang,
-            ) + (
-                f"<blockquote>"
-                f"✅ {L(lang, 'The bot admin approved your account for login without needing referrals!', 'বটের অ্যাডমিন কোনো রেফার ছাড়াই আপনার অ্যাকাউন্টে লগইন করার অনুমতি দিয়েছেন!')}"
-                f"</blockquote>\n\n"
-                f"👉 {L(lang, 'Tap <b>Login Ryze Account</b> below or send /login to connect your number.', 'আপনার নম্বর যুক্ত করতে নিচের <b>Ryze অ্যাকাউন্ট লগইন</b> বাটনে চাপ দিন অথবা /login লিখুন।')}"
-            )
-            mk = InlineKeyboardMarkup()
-            if not is_logged_in:
-                mk.row(pbtn(L(lang, "🔑 Login Ryze Account", "🔑 Ryze অ্যাকাউন্ট লগইন"), callback_data="start_login", style="success"))
-            mk.row(pbtn(L(lang, "🏠 Main Menu", "🏠 মূল মেনু"), callback_data="main_menu", style="primary"))
-            safe_telegram_call(bot.send_message, uid, txt, reply_markup=mk, user_id=uid, raise_on_other=False)
-        else:
-            txt = build_header(
-                "🔒 <b>ADMIN LOGIN ACCESS REVOKED</b>",
-                "🔒 <b>অ্যাডমিন লগইন অনুমতি বাতিল করেছেন</b>",
-                lang,
-            ) + (
-                f"<blockquote>"
-                f"⚠️ {L(lang, 'Your referral-free admin login approval has been revoked.', 'রেফার ছাড়াই লগইন করার অ্যাডমিন অনুমতি বাতিল করা হয়েছে।')}"
-                f"</blockquote>"
-            )
-            safe_telegram_call(bot.send_message, uid, txt, user_id=uid, raise_on_other=False)
-    return u
-
 def show_admin_user_view(chat_id, query_str, message_id=None):
     target_u = _find_admin_user_by_query(query_str)
     if not target_u:
@@ -5734,11 +4852,8 @@ def show_admin_user_view(chat_id, query_str, message_id=None):
     fname = esc(target_u.get("first_name") or "User")
     uname = f"@{esc(target_u['username'])}" if target_u.get("username") else "No @"
     auto_on = target_u.get("auto_claim", 1) != 0
-    is_adm_app = _as_int(target_u.get("admin_approved"), 0) == 1
     status_flags = []
     status_flags.append("🟢 Online" if target_u.get("access_token") else "🔴 Offline")
-    if is_adm_app:
-        status_flags.append("🔓 Admin Approved")
     if target_u.get("bot_blocked"):
         status_flags.append("🚫 Blocked")
     if target_u.get("notifications_muted"):
@@ -5753,23 +4868,12 @@ def show_admin_user_view(chat_id, query_str, message_id=None):
         )
     sims_block = "\n".join(sim_lines) if sim_lines else " • <i>No linked SIMs</i>"
 
-    if int(uid) == ADMIN_ID:
-        plan_lbl = "Admin"
-    elif is_adm_app:
-        plan_lbl = "Admin Approved"
-    elif is_subscription_active(target_u):
-        plan_lbl = f"Active ({_sub_remaining_days(target_u.get('sub_expires_at'))}d)"
-    else:
-        plan_lbl = "Locked/Expired"
-
     text = (
         f"🔍 <b>Admin User Inspector</b>\n"
         f"{HUB_DIVIDER}\n\n"
         "<blockquote>"
         f"👤 <b>User:</b> {fname} ({uname}) | <code>{uid}</code>\n"
         f"⚙️ <b>State:</b> {' | '.join(status_flags)}\n"
-        f"👥 <b>Referrals:</b> <code>{_as_int(target_u.get('referral_count'), 0)}</code> | "
-        f"📅 <b>Plan:</b> <code>{plan_lbl}</code>\n"
         f"⏰ <b>Auto-Claim:</b> {'🟢 Enabled' if auto_on else '⏸️ Paused'} (<code>{esc(target_u.get('claim_times') or '00:02')}</code>)\n"
         f"🪙 <b>Coins:</b> <code>{target_u.get('current_coins') or 0:,}</code> | 🏆 <b>Lifetime:</b> <code>+{target_u.get('total_claimed') or 0:,}</code>\n"
         f"🔥 <b>Streak:</b> <code>{target_u.get('streak_days') or 0} Days</code> | 🕒 <b>Last Auto:</b> <code>{esc(target_u.get('last_auto_claim') or 'Never')}</code>\n\n"
@@ -5781,12 +4885,6 @@ def show_admin_user_view(chat_id, query_str, message_id=None):
         pbtn("⚡ Force Claim", callback_data=f"admin_uclaim_{uid}", style="success"),
         pbtn("⏸️ Pause Auto" if auto_on else "▶️ Resume Auto", callback_data=f"admin_utoggle_{uid}", style="primary")
     )
-    if int(uid) != ADMIN_ID:
-        markup.row(
-            pbtn("🔒 Revoke Login Access", callback_data=f"admin_urevoke_{uid}", style="danger")
-            if is_adm_app
-            else pbtn("🔓 Grant Login Access", callback_data=f"admin_uallow_{uid}", style="success")
-        )
     markup.row(
         pbtn("📋 Admin Dashboard", callback_data="admin_page_0", style="primary"),
         pbtn("❌ Close", callback_data="close_message", style="danger")
@@ -5898,40 +4996,6 @@ def cmd_admin_user(message):
         )
         return
     show_admin_user_view(message.chat.id, parts[1].strip())
-
-@bot.message_handler(commands=["allow", "approve", "permit", "revoke", "unallow"])
-def cmd_allow_user(message):
-    if not ensure_private_message(message):
-        return
-    if message.from_user.id != ADMIN_ID:
-        ui_send(message.chat.id, "⛔ <i>This command is restricted to the bot administrator.</i>")
-        return
-    raw_cmd = (telebot.util.extract_command(message.text or "") or "").lower()
-    grant = raw_cmd in ("allow", "approve", "permit")
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) < 2 or not parts[1].strip():
-        ui_send(
-            message.chat.id,
-            f"🔓 <b>Usage:</b> <code>/{esc(raw_cmd or 'allow')} &lt;telegram_id, @username, or 019xxxxxxxx&gt;</code>"
-        )
-        return
-    query_str = parts[1].strip()
-    target_u = _find_admin_user_by_query(query_str)
-    if not target_u and query_str.isdigit():
-        target_uid = int(query_str)
-    elif target_u:
-        target_uid = int(target_u["user_id"])
-    else:
-        ui_send(message.chat.id, f"⚠️ <b>User not found</b> for query: <code>{esc(query_str)}</code>")
-        return
-    set_user_admin_login_permission(target_uid, approved=grant, notify_user=True)
-    status_msg = (
-        f"🔓 <b>Login permission granted</b> (no referrals needed) for <code>{target_uid}</code>."
-        if grant
-        else f"🔒 <b>Login permission revoked</b> for <code>{target_uid}</code>."
-    )
-    ui_send(message.chat.id, status_msg)
-    show_admin_user_view(message.chat.id, str(target_uid))
 
 @bot.message_handler(commands=["claimall"])
 def cmd_claimall(message):

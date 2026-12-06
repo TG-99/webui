@@ -1,0 +1,6 @@
+pyTelegramBotAPI
+flask
+werkzeug
+requests
+urllib3
+cryptography
