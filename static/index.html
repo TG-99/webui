@@ -278,6 +278,90 @@
                 </div>
             </section>
 
+            <!-- Play Integrity Fix (pif.json) Generator -->
+            <section class="pif-generator-panel glass-panel" aria-label="Play Integrity Fix Generator">
+                <div class="panel-header">
+                    <div class="header-title-wrap">
+                        <h2 style="display: flex; align-items: center; gap: 10px;">
+                            <i class="fa-solid fa-microchip" style="color: var(--accent);"></i> Play Integrity Fix
+                            <span class="api-tag-badge">/api/pif.json</span>
+                        </h2>
+                        <p>Live Pixel Canary fingerprint &amp; security patch generator (bluejay default)</p>
+                    </div>
+                    <div class="pool-header-actions">
+                        <span class="pool-last-checked-indicator" id="pif-last-updated-indicator"
+                            title="Last pif.json generation timestamp">
+                            <i class="fa-regular fa-clock"></i> <span id="pif-last-updated-text">Updated: Ready</span>
+                        </span>
+                        <button id="btn-refresh-pif" class="icon-btn-refresh"
+                            title="Refresh pif.json from Android Developers &amp; Flash Station" type="button"
+                            aria-label="Refresh pif.json">
+                            <i class="fa-solid fa-rotate"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pif-panel-body">
+                    <div class="pif-controls-col">
+                        <div class="pif-device-selector-card">
+                            <label class="spec-label" for="select-pif-device">
+                                <i class="fa-solid fa-mobile-screen-button"></i> Pixel Device (Default: bluejay)
+                            </label>
+                            <div class="grid-select-wrapper pif-select-wrap">
+                                <select id="select-pif-device" class="grid-keybox-dropdown pif-device-select"
+                                    aria-label="Select Pixel Device">
+                                    <option value="bluejay" selected>bluejay — Pixel 6a (Default)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="download-specs-grid pif-specs-grid">
+                            <div class="download-spec-item">
+                                <span class="spec-label">Model</span>
+                                <span class="spec-value" id="pif-spec-model">Pixel 6a</span>
+                            </div>
+                            <div class="download-spec-item">
+                                <span class="spec-label">Product</span>
+                                <span class="spec-value" id="pif-spec-product">bluejay_beta</span>
+                            </div>
+                            <div class="download-spec-item">
+                                <span class="spec-label">Security Patch</span>
+                                <span class="spec-value valid" id="pif-spec-patch">-</span>
+                            </div>
+                            <div class="download-spec-item">
+                                <span class="spec-label">First API Level</span>
+                                <span class="spec-value" id="pif-spec-api">32</span>
+                            </div>
+                        </div>
+
+                        <div class="portal-actions pif-actions">
+                            <button id="btn-copy-pif-json" class="btn btn-outline" type="button"
+                                title="Copy generated pif.json contents">
+                                <i class="fa-solid fa-copy"></i> Copy JSON
+                            </button>
+                            <button id="btn-copy-pif-url" class="btn btn-outline" type="button"
+                                title="Copy /api/pif.json endpoint URL">
+                                <i class="fa-solid fa-link"></i> Copy URL
+                            </button>
+                            <a href="/api/pif.json" download="pif.json" id="btn-download-pif" class="btn btn-primary"
+                                role="button">
+                                <i class="fa-solid fa-download"></i> Download pif.json
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="pif-preview-col">
+                        <div class="code-editor-box pif-json-box">
+                            <div class="editor-header-bar">
+                                <span class="lang-badge">JSON</span>
+                                <span class="editor-status-indicator" id="pif-editor-status">bluejay</span>
+                            </div>
+                            <pre id="pif-json-preview" class="pif-json-pre">Loading pif.json...</pre>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Build it into your workflow Section -->
             <section class="workflow-section" aria-label="API Workflow Integration">
                 <div class="workflow-header">
@@ -285,19 +369,37 @@
                     <p>Connect Keybox Hub to your scripts, Magisk or KernelSU modules with the REST API.</p>
                 </div>
 
-                <div class="workflow-card glass-panel">
-                    <div class="api-endpoint-header">
-                        <span class="http-method-badge get">GET</span>
-                        <span class="api-endpoint-path">/api/download</span>
+                <div class="workflow-grid">
+                    <div class="workflow-card glass-panel">
+                        <div class="api-endpoint-header">
+                            <span class="http-method-badge get">GET</span>
+                            <span class="api-endpoint-path">/api/download</span>
+                        </div>
+                        <p class="api-endpoint-desc">Download a random valid keybox.xml (Strong &rarr; Device priority)</p>
+                        <div class="code-command-box">
+                            <code
+                                id="curl-command-text">curl -L -o keybox.xml <span id="api-download-full-url">http://localhost:8000/api/download</span></code>
+                            <button class="btn-copy-code" id="btn-copy-curl" title="Copy command" type="button">
+                                <i class="fa-solid fa-copy"></i>
+                                <span class="copy-text">Copy</span>
+                            </button>
+                        </div>
                     </div>
-                    <p class="api-endpoint-desc">Download a random valid keybox.xml (Strong &rarr; Device priority)</p>
-                    <div class="code-command-box">
-                        <code
-                            id="curl-command-text">curl -L -o keybox.xml <span id="api-download-full-url">http://localhost:8000/api/download</span></code>
-                        <button class="btn-copy-code" id="btn-copy-curl" title="Copy command" type="button">
-                            <i class="fa-solid fa-copy"></i>
-                            <span class="copy-text">Copy</span>
-                        </button>
+
+                    <div class="workflow-card glass-panel">
+                        <div class="api-endpoint-header">
+                            <span class="http-method-badge get">GET</span>
+                            <span class="api-endpoint-path">/api/pif.json</span>
+                        </div>
+                        <p class="api-endpoint-desc">Download generated pif.json (defaults to active device / bluejay, or pass <code>?device=bluejay</code>)</p>
+                        <div class="code-command-box">
+                            <code
+                                id="pif-curl-command-text">curl -L -o pif.json <span id="api-pif-full-url">http://localhost:8000/api/pif.json</span></code>
+                            <button class="btn-copy-code" id="btn-copy-pif-curl" title="Copy command" type="button">
+                                <i class="fa-solid fa-copy"></i>
+                                <span class="copy-text">Copy</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </section>

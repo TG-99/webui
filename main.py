@@ -95,6 +95,7 @@ def init_db():
         db.keyboxes.create_index("serial_number", unique=True)
         db.keyboxes.create_index("created_at")
         db.keyboxes.create_index("status")
+        db.pif_cache.create_index("device", unique=True)
         db.scraper_config.update_many({}, {"$unset": {"last_results": ""}})
         logger.info("Keybox collections and indexes initialized successfully.")
     except Exception as e:
@@ -1295,6 +1296,320 @@ async def background_sources_scraper_loop():
         await asyncio.sleep(60)
 
 # ==========================================
+# 7B. PIF.JSON GENERATOR & BACKGROUND REFRESH
+# ==========================================
+PIF_DEFAULT_DEVICE = "bluejay"
+
+PIF_FIRST_API_LEVELS = {
+    "bluejay": 32,
+    "panther": 33, "cheetah": 33, "lynx": 33, "felix": 33, "tangorpro": 33,
+    "shiba": 34, "husky": 34, "akita": 34, "tokay": 34, "caiman": 34, "komodo": 34, "comet": 34,
+    "tegu": 35, "stallion": 35,
+    "frankel": 36, "blazer": 36, "mustang": 36, "rango": 36,
+    "cubs": 37, "grizzly": 37, "kodiak": 37, "yogi": 37,
+}
+
+PIF_FALLBACK_DEVICES = [
+    {"device": "bluejay", "model": "Pixel 6a", "product": "bluejay_beta"},
+]
+
+PIF_REFRESH_LOCK = asyncio.Lock()
+
+def normalize_pif_device(device: Optional[str]) -> str:
+    """Normalizes a Pixel device codename and defaults to bluejay."""
+    cleaned = (device or "").strip().lower()
+    if cleaned.endswith("_beta"):
+        cleaned = cleaned[:-5]
+    return cleaned or PIF_DEFAULT_DEVICE
+
+def get_pif_first_api_level(device: str) -> str:
+    """Returns FIRST_API_LEVEL string for a Pixel device codename."""
+    return str(PIF_FIRST_API_LEVELS.get(device, 32))
+
+def ensure_bluejay_in_devices(devices: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Ensures bluejay is always present and listed first in available Pixel devices."""
+    seen = set()
+    ordered: List[Dict[str, str]] = []
+    bluejay_entry = None
+
+    for item in devices:
+        dev = normalize_pif_device(item.get("device"))
+        if dev in seen:
+            continue
+        seen.add(dev)
+        entry = {
+            "device": dev,
+            "model": item.get("model") or dev,
+            "product": item.get("product") or f"{dev}_beta",
+            "first_api_level": get_pif_first_api_level(dev),
+        }
+        if dev == PIF_DEFAULT_DEVICE:
+            bluejay_entry = entry
+        else:
+            ordered.append(entry)
+
+    if not bluejay_entry:
+        bluejay_entry = {
+            "device": PIF_DEFAULT_DEVICE,
+            "model": "Pixel 6a",
+            "product": "bluejay_beta",
+            "first_api_level": get_pif_first_api_level(PIF_DEFAULT_DEVICE),
+        }
+
+    return [bluejay_entry] + ordered
+
+def _extract_pixel_table_devices(html_text: str) -> List[Dict[str, str]]:
+    """Extracts (device, model, product) entries from Android Developers Pixel Beta HTML tables."""
+    devices: List[Dict[str, str]] = []
+    pattern = re.compile(r'<tr\s+id="([a-zA-Z0-9_-]+)"[^>]*>\s*<td[^>]*>(.*?)</td>', re.IGNORECASE | re.DOTALL)
+    for match in pattern.finditer(html_text):
+        codename = normalize_pif_device(match.group(1))
+        raw_model = re.sub(r"<[^>]+>", "", match.group(2))
+        model = RE_WHITESPACE.sub(" ", raw_model).strip()
+        if codename and model:
+            devices.append({
+                "device": codename,
+                "model": model,
+                "product": f"{codename}_beta",
+            })
+    return devices
+
+async def fetch_pif_devices_and_metadata(http_client: httpx.AsyncClient) -> Dict[str, Any]:
+    """Crawls Android Developers, Flash Station, and Pixel Security Bulletin metadata."""
+    versions_resp = await http_client.get("https://developer.android.com/about/versions")
+    versions_resp.raise_for_status()
+    versions_html = versions_resp.text
+
+    latest_beta = None
+    lines = versions_html.splitlines()
+    for idx, line in enumerate(lines):
+        if 'data-icon="preview' in line:
+            window = "\n".join(lines[max(0, idx - 4):min(len(lines), idx + 3)])
+            m = re.search(r'href="(/about/versions/[^"]*[0-9])"', window)
+            if m:
+                latest_beta = m.group(1)
+                break
+
+    if not latest_beta:
+        version_links = re.findall(r'href="(/about/versions/[0-9]{2})"', versions_html)
+        if version_links:
+            latest_beta = sorted(set(version_links), reverse=True)[0]
+
+    if not latest_beta:
+        raise ValueError("Could not locate latest Android Beta URL on developer.android.com.")
+
+    latest_resp = await http_client.get(f"https://developer.android.com{latest_beta}")
+    latest_resp.raise_for_status()
+    latest_html = latest_resp.text
+
+    download_links = [
+        lnk for lnk in re.findall(r'href="([^"]*download[^"]*)"', latest_html)
+        if "ota" not in lnk.lower()
+    ]
+    ota_links = re.findall(r'href="([^"]*download-ota[^"]*)"', latest_html)
+
+    fi_devices: List[Dict[str, str]] = []
+    ota_devices: List[Dict[str, str]] = []
+
+    if download_links:
+        fi_path = sorted(set(download_links), reverse=True)[0]
+        fi_url = fi_path if fi_path.startswith("http") else f"https://developer.android.com{fi_path}"
+        fi_resp = await http_client.get(fi_url)
+        if fi_resp.status_code == 200:
+            fi_devices = _extract_pixel_table_devices(fi_resp.text)
+
+    if ota_links:
+        ota_path = sorted(set(ota_links), reverse=True)[0]
+        ota_url = ota_path if ota_path.startswith("http") else f"https://developer.android.com{ota_path}"
+        ota_resp = await http_client.get(ota_url)
+        if ota_resp.status_code == 200:
+            ota_devices = _extract_pixel_table_devices(ota_resp.text)
+
+    primary_devices = ota_devices if len(ota_devices) > len(fi_devices) else fi_devices
+    secondary_devices = fi_devices if primary_devices is ota_devices else ota_devices
+
+    merged_by_dev: Dict[str, Dict[str, str]] = {}
+    for item in primary_devices + secondary_devices:
+        if item["device"] not in merged_by_dev:
+            merged_by_dev[item["device"]] = item
+
+    available_devices = ensure_bluejay_in_devices(list(merged_by_dev.values()))
+
+    flash_resp = await http_client.get("https://flash.android.com/")
+    flash_resp.raise_for_status()
+    api_key_match = re.search(r'<body[^>]*data-client-config="[^"]*?;([^;&"]+)', flash_resp.text)
+    if not api_key_match:
+        raise ValueError("Failed to extract Flash Tool API key from flash.android.com.")
+    api_key = api_key_match.group(1)
+
+    secbull_html = ""
+    try:
+        sec_resp = await http_client.get("https://source.android.com/docs/security/bulletin/pixel")
+        if sec_resp.status_code == 200:
+            secbull_html = sec_resp.text
+    except Exception as sec_err:
+        logger.warning(f"Failed to fetch Pixel Security Bulletin HTML: {sec_err}")
+
+    return {
+        "latest_beta": latest_beta,
+        "available_devices": available_devices,
+        "api_key": api_key,
+        "secbull_html": secbull_html,
+    }
+
+async def generate_pif_for_device(target_device: Optional[str] = None) -> Dict[str, Any]:
+    """Generates pif.json payload for the target Pixel device (defaults to bluejay) and caches it in MongoDB."""
+    device = normalize_pif_device(target_device)
+
+    async with PIF_REFRESH_LOCK:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http_client:
+            meta = await fetch_pif_devices_and_metadata(http_client)
+            available_devices = meta["available_devices"]
+
+            device_info = next((d for d in available_devices if d["device"] == device), None)
+            if not device_info:
+                raise ValueError(f"Device '{device}' not found in available Pixel Beta devices.")
+
+            model = device_info["model"]
+            product = device_info["product"]
+            first_api_level = get_pif_first_api_level(device)
+
+            builds_url = f"https://content-flashstation-pa.googleapis.com/v1/builds?product={product}&key={meta['api_key']}"
+            builds_resp = await http_client.get(builds_url, headers={"Referer": "https://flash.android.com"})
+            builds_resp.raise_for_status()
+            builds_json = builds_resp.json()
+
+            builds = builds_json.get("flashstationBuild") or builds_json.get("builds") or []
+            latest_canary = None
+            for b in reversed(builds):
+                preview_meta = b.get("previewMetadata") or {}
+                if preview_meta.get("canary") is True or b.get("canary") is True:
+                    latest_canary = b
+                    break
+
+            if not latest_canary:
+                raise ValueError(f"No Canary build found in Flash Station API for '{product}'.")
+
+            preview_meta = latest_canary.get("previewMetadata") or {}
+            build_id_name = latest_canary.get("releaseCandidateName") or ""
+            incremental = latest_canary.get("buildId") or ""
+            release_name = preview_meta.get("releaseTrackVersionName") or latest_canary.get("releaseTrackVersionName") or ""
+            canary_raw_id = preview_meta.get("id") or latest_canary.get("id") or ""
+
+            if not build_id_name or not incremental:
+                raise ValueError(f"Failed to extract build info from Canary entry for '{product}'.")
+
+            canary_id_clean = re.sub(r"^canary-", "", canary_raw_id)
+            canary_id_short = (
+                f"{canary_id_clean[:4]}-{canary_id_clean[4:]}"
+                if len(canary_id_clean) >= 4 else canary_id_clean
+            )
+
+            security_patch = ""
+            if meta["secbull_html"] and canary_id_short:
+                sec_match = re.search(
+                    rf"<td>\s*({re.escape(canary_id_short)}[^<\s]*)\s*</td>",
+                    meta["secbull_html"],
+                    re.IGNORECASE
+                )
+                if sec_match:
+                    security_patch = sec_match.group(1).strip()
+
+            if not security_patch:
+                security_patch = f"{canary_id_short}-05" if canary_id_short else ""
+
+            release_match = re.search(r"([0-9]+)", release_name)
+            release_num = release_match.group(1) if release_match else ""
+            fingerprint = f"google/{product}/{device}:CANARY/{build_id_name}/{incremental}:user/release-keys"
+
+            pif_payload = {
+                "MANUFACTURER": "Google",
+                "BRAND": "google",
+                "DEVICE": device,
+                "PRODUCT": product,
+                "MODEL": model,
+                "FINGERPRINT": fingerprint,
+                "SECURITY_PATCH": security_patch,
+                "FIRST_API_LEVEL": first_api_level,
+            }
+
+            now_str = get_now_iso()
+            cache_doc = {
+                "device": device,
+                "model": model,
+                "product": product,
+                "release": release_num,
+                "build_id": build_id_name,
+                "incremental": incremental,
+                "latest_beta": meta["latest_beta"],
+                "pif": pif_payload,
+                "updated_at": now_str,
+            }
+
+            try:
+                db.pif_cache.update_one({"device": device}, {"$set": cache_doc}, upsert=True)
+                db.scraper_config.update_one(
+                    {"type": "pif_config"},
+                    {
+                        "$set": {
+                            "type": "pif_config",
+                            "available_devices": available_devices,
+                            "devices_updated_at": now_str,
+                        },
+                        "$setOnInsert": {"selected_device": PIF_DEFAULT_DEVICE},
+                    },
+                    upsert=True,
+                )
+            except Exception as dbe:
+                logger.warning(f"Failed to persist PIF cache to MongoDB: {dbe}")
+
+            return {
+                "device": device,
+                "model": model,
+                "product": product,
+                "release": release_num,
+                "latest_beta": meta["latest_beta"],
+                "updated_at": now_str,
+                "pif": pif_payload,
+                "available_devices": available_devices,
+            }
+
+def get_pif_config_doc() -> Dict[str, Any]:
+    """Returns PIF configuration from MongoDB, ensuring bluejay is always default and available."""
+    try:
+        cfg = db.scraper_config.find_one({"type": "pif_config"}) or {}
+    except Exception:
+        cfg = {}
+    selected_device = normalize_pif_device(cfg.get("selected_device"))
+    available_devices = ensure_bluejay_in_devices(cfg.get("available_devices") or PIF_FALLBACK_DEVICES)
+    return {
+        "selected_device": selected_device,
+        "available_devices": available_devices,
+        "devices_updated_at": cfg.get("devices_updated_at"),
+    }
+
+async def background_pif_refresh_loop():
+    """Periodically refreshes cached pif.json for bluejay and the selected Pixel device."""
+    logger.info("Background PIF.json refresh loop started.")
+    await asyncio.sleep(5)
+    while True:
+        try:
+            cfg = get_pif_config_doc()
+            targets = [PIF_DEFAULT_DEVICE]
+            if cfg["selected_device"] != PIF_DEFAULT_DEVICE:
+                targets.append(cfg["selected_device"])
+            for dev in targets:
+                try:
+                    res = await generate_pif_for_device(dev)
+                    logger.info(f"Refreshed pif.json for {dev} ({res['pif'].get('FINGERPRINT')})")
+                except Exception as dev_err:
+                    logger.warning(f"Background PIF refresh failed for '{dev}': {dev_err}")
+        except Exception as e:
+            logger.error(f"Error in background PIF refresh loop: {e}")
+
+        await asyncio.sleep(21600)
+
+# ==========================================
 # 8. FASTAPI APPLICATION & LIFESPAN
 # ==========================================
 @asynccontextmanager
@@ -1306,6 +1621,7 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(update_attestation_status_loop())
     asyncio.create_task(verify_stored_keyboxes_loop())
     asyncio.create_task(background_sources_scraper_loop())
+    asyncio.create_task(background_pif_refresh_loop())
     yield
 
 app = FastAPI(
@@ -1341,6 +1657,12 @@ class KeyboxCheckRequest(BaseModel):
 class DownloadConfigRequest(BaseModel):
     mode: str = "random"  # "random" | "selected"
     selected_serial: Optional[str] = None
+
+class PifConfigRequest(BaseModel):
+    device: str = PIF_DEFAULT_DEVICE
+
+class PifRefreshRequest(BaseModel):
+    device: Optional[str] = None
 
 @app.get("/api/stats")
 def api_get_stats():
@@ -1800,6 +2122,144 @@ def api_save_sources_config(cfg: KeyboxSourcesConfig):
         return {"success": True, "message": "Sources configuration saved."}
     except Exception as e:
         logger.error(f"Error saving sources config: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ==========================================
+# 9B. PIF.JSON GENERATOR ENDPOINTS
+# ==========================================
+@app.get("/api/pif/config")
+async def api_get_pif_config(device: Optional[str] = None):
+    """Returns PIF configuration, selectable Pixel devices (bluejay default), and cached pif.json."""
+    try:
+        cfg = get_pif_config_doc()
+        target_device = normalize_pif_device(device) if device else cfg["selected_device"]
+        cached = db.pif_cache.find_one({"device": target_device})
+        error_msg = None
+
+        if not cached:
+            try:
+                generated = await generate_pif_for_device(target_device)
+                cfg = get_pif_config_doc()
+                cached = {
+                    "device": generated["device"],
+                    "model": generated["model"],
+                    "product": generated["product"],
+                    "release": generated["release"],
+                    "latest_beta": generated["latest_beta"],
+                    "updated_at": generated["updated_at"],
+                    "pif": generated["pif"],
+                }
+            except Exception as gen_err:
+                error_msg = str(gen_err)
+                logger.warning(f"Initial PIF generation failed for '{target_device}': {gen_err}")
+
+        return {
+            "selected_device": cfg["selected_device"],
+            "active_device": target_device,
+            "available_devices": cfg["available_devices"],
+            "pif": cached.get("pif") if cached else None,
+            "updated_at": cached.get("updated_at") if cached else None,
+            "model": cached.get("model") if cached else None,
+            "product": cached.get("product") if cached else None,
+            "latest_beta": cached.get("latest_beta") if cached else None,
+            "error": error_msg,
+        }
+    except Exception as e:
+        logger.error(f"Error getting PIF config: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pif/config")
+async def api_set_pif_config(req: PifConfigRequest):
+    """Sets the default Pixel device for /api/pif.json (defaults to bluejay) and ensures its pif.json is cached."""
+    try:
+        device = normalize_pif_device(req.device)
+        cfg = get_pif_config_doc()
+        available_devices = cfg["available_devices"]
+        known_codes = {d["device"] for d in available_devices}
+
+        cached = db.pif_cache.find_one({"device": device})
+        if not cached or device not in known_codes:
+            generated = await generate_pif_for_device(device)
+            available_devices = generated["available_devices"]
+            cached = generated
+
+        db.scraper_config.update_one(
+            {"type": "pif_config"},
+            {"$set": {"type": "pif_config", "selected_device": device}},
+            upsert=True,
+        )
+
+        return {
+            "success": True,
+            "selected_device": device,
+            "available_devices": available_devices,
+            "pif": cached.get("pif"),
+            "updated_at": cached.get("updated_at"),
+            "model": cached.get("model"),
+            "product": cached.get("product"),
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error setting PIF config: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pif/refresh")
+async def api_refresh_pif(req: Optional[PifRefreshRequest] = None):
+    """Forces a fresh scrape from Google for the specified or currently selected Pixel device."""
+    try:
+        cfg = get_pif_config_doc()
+        device = normalize_pif_device(req.device) if (req and req.device) else cfg["selected_device"]
+        generated = await generate_pif_for_device(device)
+        return {
+            "success": True,
+            "selected_device": cfg["selected_device"],
+            "device": generated["device"],
+            "model": generated["model"],
+            "product": generated["product"],
+            "updated_at": generated["updated_at"],
+            "available_devices": generated["available_devices"],
+            "pif": generated["pif"],
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error refreshing PIF: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/pif.json")
+@app.get("/api/pif")
+async def api_download_pif_json(device: Optional[str] = None, refresh: bool = False):
+    """Serves or downloads pif.json for the specified device or configured default (bluejay)."""
+    try:
+        cfg = get_pif_config_doc()
+        target_device = normalize_pif_device(device) if device else cfg["selected_device"]
+
+        cached = None if refresh else db.pif_cache.find_one({"device": target_device})
+        if not cached:
+            generated = await generate_pif_for_device(target_device)
+            pif_payload = generated["pif"]
+            updated_at = generated["updated_at"]
+        else:
+            pif_payload = cached["pif"]
+            updated_at = cached.get("updated_at", "")
+
+        json_text = json.dumps(pif_payload, indent=2) + "\n"
+        return Response(
+            content=json_text,
+            media_type="application/json",
+            headers={
+                "Content-Disposition": 'attachment; filename="pif.json"',
+                "X-PIF-Device": target_device,
+                "X-PIF-Model": str(pif_payload.get("MODEL", "")),
+                "X-PIF-Updated-At": str(updated_at),
+                "Access-Control-Expose-Headers": "Content-Disposition, X-PIF-Device, X-PIF-Model, X-PIF-Updated-At",
+            },
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error serving pif.json: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # ==========================================

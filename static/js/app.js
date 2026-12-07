@@ -15,6 +15,9 @@
   let activeDownloadMode = 'random'; // 'random' | 'selected'
   let activeSelectedSerial = null;
   let downloadConfigLoaded = false;
+  let pifSelectedDevice = 'bluejay';
+  let pifDevicesList = [];
+  let currentPifJson = null;
 
   // Initialize on DOMContentLoaded
   document.addEventListener('DOMContentLoaded', async () => {
@@ -23,6 +26,7 @@
     setupEventListeners();
     loadDashboardStats();
     loadSourcesConfig();
+    loadPifConfig();
 
     // Load download configuration first, then active pool
     await loadDownloadConfig();
@@ -87,6 +91,25 @@
     if (DOM.apiDownloadFullUrl) {
       DOM.apiDownloadFullUrl.textContent = `${window.location.origin}/api/download`;
     }
+    DOM.btnCopyPifCurl = document.getElementById('btn-copy-pif-curl');
+    DOM.apiPifFullUrl = document.getElementById('api-pif-full-url');
+    if (DOM.apiPifFullUrl) {
+      DOM.apiPifFullUrl.textContent = `${window.location.origin}/api/pif.json`;
+    }
+
+    // PIF Generator Elements
+    DOM.selectPifDevice = document.getElementById('select-pif-device');
+    DOM.pifJsonPreview = document.getElementById('pif-json-preview');
+    DOM.pifEditorStatus = document.getElementById('pif-editor-status');
+    DOM.pifLastUpdatedText = document.getElementById('pif-last-updated-text');
+    DOM.btnRefreshPif = document.getElementById('btn-refresh-pif');
+    DOM.btnCopyPifJson = document.getElementById('btn-copy-pif-json');
+    DOM.btnCopyPifUrl = document.getElementById('btn-copy-pif-url');
+    DOM.btnDownloadPif = document.getElementById('btn-download-pif');
+    DOM.pifSpecModel = document.getElementById('pif-spec-model');
+    DOM.pifSpecProduct = document.getElementById('pif-spec-product');
+    DOM.pifSpecPatch = document.getElementById('pif-spec-patch');
+    DOM.pifSpecApi = document.getElementById('pif-spec-api');
 
     // Download Panel Elements
     DOM.btnCopyDownloadUrl = document.getElementById('btn-copy-download-url');
@@ -284,6 +307,71 @@
         }).catch(() => {
           showToast('Failed to copy to clipboard.', 'error');
         });
+      });
+    }
+
+    // Workflow PIF cURL command copy button
+    if (DOM.btnCopyPifCurl) {
+      DOM.btnCopyPifCurl.addEventListener('click', () => {
+        const url = `${window.location.origin}/api/pif.json`;
+        const cmd = `curl -L -o pif.json ${url}`;
+        navigator.clipboard.writeText(cmd).then(() => {
+          DOM.btnCopyPifCurl.classList.add('copied');
+          const textSpan = DOM.btnCopyPifCurl.querySelector('.copy-text');
+          if (textSpan) textSpan.textContent = 'Copied!';
+          showToast('PIF cURL command copied to clipboard!');
+          setTimeout(() => {
+            DOM.btnCopyPifCurl.classList.remove('copied');
+            if (textSpan) textSpan.textContent = 'Copy';
+          }, 2000);
+        }).catch(() => {
+          showToast('Failed to copy to clipboard.', 'error');
+        });
+      });
+    }
+
+    // PIF Generator Controls
+    if (DOM.selectPifDevice) {
+      DOM.selectPifDevice.addEventListener('change', () => {
+        const dev = DOM.selectPifDevice.value || 'bluejay';
+        selectPifDevice(dev);
+      });
+    }
+
+    if (DOM.btnRefreshPif) {
+      DOM.btnRefreshPif.addEventListener('click', () => {
+        refreshPifData();
+      });
+    }
+
+    if (DOM.btnCopyPifJson) {
+      DOM.btnCopyPifJson.addEventListener('click', () => {
+        if (!currentPifJson) {
+          showToast('No pif.json generated yet.', 'warning');
+          return;
+        }
+        navigator.clipboard.writeText(JSON.stringify(currentPifJson, null, 2)).then(() => {
+          showToast(`Copied pif.json (${pifSelectedDevice}) to clipboard!`);
+        }).catch(() => {
+          showToast('Failed to copy pif.json.', 'error');
+        });
+      });
+    }
+
+    if (DOM.btnCopyPifUrl) {
+      DOM.btnCopyPifUrl.addEventListener('click', () => {
+        const url = `${window.location.origin}/api/pif.json`;
+        navigator.clipboard.writeText(url).then(() => {
+          showToast('Endpoint URL copied to clipboard: /api/pif.json');
+        }).catch(() => {
+          showToast('Failed to copy URL.', 'error');
+        });
+      });
+    }
+
+    if (DOM.btnDownloadPif) {
+      DOM.btnDownloadPif.addEventListener('click', () => {
+        showToast(`Downloading pif.json (${pifSelectedDevice})...`, 'info');
       });
     }
 
@@ -1326,6 +1414,132 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
+  }
+
+  // ===== PIF.json Generator Management =====
+  async function loadPifConfig() {
+    try {
+      if (DOM.pifEditorStatus) DOM.pifEditorStatus.textContent = 'Loading...';
+      const res = await fetch('/api/pif/config');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+
+      pifSelectedDevice = data.selected_device || 'bluejay';
+      pifDevicesList = Array.isArray(data.available_devices) ? data.available_devices : [];
+      populatePifDeviceDropdown();
+      renderPifState(data);
+    } catch (e) {
+      console.error('Error loading PIF config:', e);
+      if (DOM.pifJsonPreview) {
+        DOM.pifJsonPreview.textContent = `Failed to load pif.json: ${e.message}`;
+      }
+      if (DOM.pifEditorStatus) DOM.pifEditorStatus.textContent = 'Error';
+    }
+  }
+
+  function populatePifDeviceDropdown() {
+    if (!DOM.selectPifDevice) return;
+    const devices = pifDevicesList.length > 0
+      ? pifDevicesList
+      : [{ device: 'bluejay', model: 'Pixel 6a', product: 'bluejay_beta' }];
+
+    DOM.selectPifDevice.innerHTML = devices.map(d => {
+      const code = d.device || 'bluejay';
+      const model = d.model || code;
+      const suffix = code === 'bluejay' ? ' (Default)' : '';
+      return `<option value="${escapeHtml(code)}">${escapeHtml(code)} — ${escapeHtml(model)}${suffix}</option>`;
+    }).join('');
+
+    const hasSelected = devices.some(d => d.device === pifSelectedDevice);
+    DOM.selectPifDevice.value = hasSelected ? pifSelectedDevice : 'bluejay';
+  }
+
+  function renderPifState(data) {
+    const pif = data && data.pif ? data.pif : null;
+    currentPifJson = pif;
+
+    if (DOM.pifEditorStatus) {
+      DOM.pifEditorStatus.textContent = pifSelectedDevice;
+    }
+    if (DOM.pifLastUpdatedText) {
+      DOM.pifLastUpdatedText.textContent = data && data.updated_at
+        ? `Updated: ${formatDateTime12Hour(data.updated_at)}`
+        : 'Updated: Pending';
+    }
+
+    if (pif) {
+      if (DOM.pifSpecModel) DOM.pifSpecModel.textContent = pif.MODEL || '-';
+      if (DOM.pifSpecProduct) DOM.pifSpecProduct.textContent = pif.PRODUCT || '-';
+      if (DOM.pifSpecPatch) DOM.pifSpecPatch.textContent = pif.SECURITY_PATCH || '-';
+      if (DOM.pifSpecApi) DOM.pifSpecApi.textContent = pif.FIRST_API_LEVEL || '-';
+      if (DOM.pifJsonPreview) DOM.pifJsonPreview.textContent = JSON.stringify(pif, null, 2);
+    } else {
+      if (DOM.pifJsonPreview) {
+        DOM.pifJsonPreview.textContent = data && data.error
+          ? `Could not fetch PIF data: ${data.error}`
+          : 'No pif.json generated yet. Click refresh to fetch.';
+      }
+    }
+  }
+
+  async function selectPifDevice(device) {
+    pifSelectedDevice = device || 'bluejay';
+    if (DOM.selectPifDevice) DOM.selectPifDevice.disabled = true;
+    if (DOM.pifEditorStatus) DOM.pifEditorStatus.textContent = `Loading ${pifSelectedDevice}...`;
+
+    try {
+      const res = await fetch('/api/pif/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: pifSelectedDevice })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+      pifSelectedDevice = data.selected_device || pifSelectedDevice;
+      if (Array.isArray(data.available_devices)) {
+        pifDevicesList = data.available_devices;
+        populatePifDeviceDropdown();
+      }
+      renderPifState(data);
+      showToast(`Active pif.json device set to ${pifSelectedDevice}`, 'success');
+    } catch (e) {
+      showToast(`Failed to switch PIF device: ${e.message}`, 'error');
+      await loadPifConfig();
+    } finally {
+      if (DOM.selectPifDevice) DOM.selectPifDevice.disabled = false;
+    }
+  }
+
+  async function refreshPifData() {
+    if (!DOM.btnRefreshPif) return;
+    DOM.btnRefreshPif.classList.add('loading');
+    DOM.btnRefreshPif.disabled = true;
+    if (DOM.pifEditorStatus) DOM.pifEditorStatus.textContent = 'Refreshing...';
+
+    try {
+      showToast(`Fetching latest Canary fingerprint for ${pifSelectedDevice}...`, 'info');
+      const res = await fetch('/api/pif/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: pifSelectedDevice })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+      if (Array.isArray(data.available_devices)) {
+        pifDevicesList = data.available_devices;
+        populatePifDeviceDropdown();
+      }
+      renderPifState(data);
+      showToast(`Refreshed pif.json for ${data.device || pifSelectedDevice}`, 'success');
+    } catch (e) {
+      showToast(`Failed to refresh pif.json: ${e.message}`, 'error');
+      if (DOM.pifEditorStatus) DOM.pifEditorStatus.textContent = 'Error';
+    } finally {
+      DOM.btnRefreshPif.classList.remove('loading');
+      DOM.btnRefreshPif.disabled = false;
+    }
   }
 
 })();
