@@ -1,0 +1,157 @@
+{% extends "admin/layout.html" %}
+
+{% block page_title %}{% if action == 'new' %}Add New Project{% else %}Edit Project: {{ project.title }}{% endif %}{% endblock %}
+
+{% block admin_content %}
+<div style="margin-bottom: 1.5rem;">
+  <a href="{{ url_for('admin_projects_list') }}" style="color: var(--admin-text-muted); font-size: 0.9rem;">&larr; Back to Projects List</a>
+</div>
+
+<div class="card-box" style="padding: 2.25rem;">
+  <form method="POST" enctype="multipart/form-data">
+    <!-- Row 1: Title & Status -->
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="title">Project Name / Title *</label>
+        <input type="text" id="title" name="title" value="{{ project.title or '' }}" class="form-control" placeholder="e.g. East Coast Expressway Elevated Viaduct Package 3C" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="status">Project Status *</label>
+        <select id="status" name="status" class="form-control" required>
+          <option value="Ongoing" {% if project.status == 'Ongoing' %}selected{% endif %}>Ongoing</option>
+          <option value="Completed" {% if project.status == 'Completed' %}selected{% endif %}>Completed</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Row 2: Category, Location, Client -->
+    <div class="form-grid-3">
+      <div class="form-group">
+        <label class="form-label" for="category">Category / Engineering Scope *</label>
+        <select id="category" name="category" class="form-control" required>
+          <option value="Civil & RC Works" {% if project.category == 'Civil & RC Works' %}selected{% endif %}>Civil &amp; RC Works</option>
+          <option value="Water, Drainage & Piping" {% if project.category == 'Water, Drainage & Piping' %}selected{% endif %}>Water, Drainage &amp; Piping</option>
+          <option value="Building & Finishing Works" {% if project.category == 'Building & Finishing Works' %}selected{% endif %}>Building &amp; Finishing Works</option>
+          <option value="External & Landscaping" {% if project.category == 'External & Landscaping' %}selected{% endif %}>External &amp; Landscaping</option>
+          <option value="Steel Fabrication" {% if project.category == 'Steel Fabrication' %}selected{% endif %}>Steel Fabrication</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="location">Location (State / Region, Malaysia) *</label>
+        <input type="text" id="location" name="location" value="{{ project.location or '' }}" class="form-control" placeholder="e.g. Gemas, Negeri Sembilan" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="client_name">Client / Developer / Main Contractor *</label>
+        <input type="text" id="client_name" name="client_name" value="{{ project.client_name or '' }}" class="form-control" placeholder="e.g. LSH (Main Contractor: Besteel Engtech Sdn Bhd)" required>
+      </div>
+    </div>
+
+    <!-- Row 3: Dates & Contract Value -->
+    <div class="form-grid-3">
+      <div class="form-group">
+        <label class="form-label" for="start_date">Start Date</label>
+        <input type="text" id="start_date" name="start_date" value="{{ project.start_date or '' }}" class="form-control" placeholder="e.g. February 2024">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="completion_date">Completion Date (Actual / Projected)</label>
+        <input type="text" id="completion_date" name="completion_date" value="{{ project.completion_date or '' }}" class="form-control" placeholder="e.g. November 2026 (Projected)">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="contract_value">Contract Value</label>
+        <input type="text" id="contract_value" name="contract_value" value="{{ project.contract_value or '' }}" class="form-control" placeholder="e.g. RM 186,500,000">
+      </div>
+    </div>
+
+    <!-- Row 4: Summary -->
+    <div class="form-group">
+      <label class="form-label" for="summary">Short Summary / Tagline</label>
+      <input type="text" id="summary" name="summary" value="{{ project.summary or '' }}" class="form-control" placeholder="A brief one or two sentence synopsis for cards and previews...">
+    </div>
+
+    <!-- Row 5: Description -->
+    <div class="form-group">
+      <label class="form-label" for="description">Detailed Description & Engineering Scope *</label>
+      <textarea id="description" name="description" class="form-control" rows="6" placeholder="Comprehensive project narrative describing civil works, structural methodology, machinery deployed, safety standards, and engineering milestones..." required>{{ project.description or '' }}</textarea>
+    </div>
+
+    <!-- Row 6: Key Scope Points -->
+    <div class="form-group">
+      <label class="form-label" for="scope_points">Key Scope Deliverables (One point per line)</label>
+      <textarea id="scope_points" name="scope_points" class="form-control" rows="4" placeholder="4.2 km dual-lane elevated post-tensioned viaduct
+128 bored pile foundations with diameters up to 1,800mm
+760 precast segmental box girders using launch gantries
+Stormwater drainage culverts and road furniture">{{ project.scope_points_raw or '' }}</textarea>
+      <small style="color: var(--admin-text-muted);">Enter one bullet point per line. They will be formatted as a checklist on the project page.</small>
+    </div>
+
+    <hr style="border: none; border-top: 1px solid var(--admin-border); margin: 2rem 0;">
+
+    <!-- SECTION: IMAGES & GALLERY -->
+    <h3 style="font-size: 1.4rem; color: var(--admin-navy-dark); margin-bottom: 1.25rem;">Project Imagery & Photo Gallery</h3>
+
+    <!-- Primary Cover Photo -->
+    <div class="form-group" style="background: #f8fafc; padding: 1.5rem; border: 1px dashed var(--admin-border); border-radius: 4px; margin-bottom: 1.75rem;">
+      <label class="form-label" for="cover_image_file">Primary Cover Photo (File Upload)</label>
+      <input type="file" id="cover_image_file" name="cover_image_file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif,image/jfif,image/avif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.jfif,.avif,.bmp">
+      <small style="color: var(--admin-text-muted);">Supports JPG, PNG, WEBP, JFIF, AVIF, BMP (Max 32MB). Selected photo uploads directly to ImageKit.io CDN.</small>
+
+      <div style="margin-top: 0.75rem;">
+        <label class="form-label" for="cover_image_url" style="font-size: 0.8rem; color: var(--admin-text-muted);">Or Image URL / Current Path:</label>
+        <input type="text" id="cover_image_url" name="cover_image_url" value="{{ project.cover_image or '' }}" class="form-control" placeholder="https://images.unsplash.com/... or /static/uploads/...">
+      </div>
+
+      <!-- Preview -->
+      <div style="margin-top: 1rem;">
+        <p style="font-size: 0.8rem; font-weight: 700; color: var(--admin-text-muted); text-transform: uppercase;">Cover Photo Live Preview:</p>
+        <img id="cover_preview_img" src="{{ project.cover_image or 'https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80' }}" onerror="this.src='https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80'" alt="Cover Preview" style="width: 240px; height: 150px; object-fit: cover; border-radius: 2px; border: 1px solid var(--admin-border);">
+        <p id="cover_filename_text" style="font-size: 0.8rem; color: var(--admin-orange); margin-top: 4px; font-weight: 600;"></p>
+      </div>
+    </div>
+
+    <!-- Multi-Image Gallery -->
+    <div class="form-group" style="background: #f8fafc; padding: 1.5rem; border: 1px dashed var(--admin-border); border-radius: 4px;">
+      <label class="form-label" for="gallery_files">Upload Gallery Photos (Multi-File Upload)</label>
+      <input type="file" id="gallery_files" name="gallery_files" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif,image/jfif,image/avif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.jfif,.avif,.bmp" multiple>
+      <small style="color: var(--admin-text-muted);">Select one or multiple photos to add to the project's interactive photo gallery.</small>
+
+      <!-- New Photos Preview -->
+      <div id="new_gallery_previews" class="image-preview-container"></div>
+
+      <!-- Optional additional URLs -->
+      <div style="margin-top: 1rem;">
+        <label class="form-label" for="gallery_urls" style="font-size: 0.8rem; color: var(--admin-text-muted);">Or Additional Image URLs (One per line):</label>
+        <textarea id="gallery_urls" name="gallery_urls" class="form-control" rows="2" placeholder="https://images.unsplash.com/...&#10;https://images.unsplash.com/..."></textarea>
+      </div>
+
+      <!-- Existing Gallery Photos (For Edit Mode) -->
+      {% if gallery and gallery|length > 0 %}
+      <div style="margin-top: 1.5rem; border-top: 1px solid var(--admin-border); padding-top: 1rem;">
+        <p style="font-size: 0.85rem; font-weight: 700; color: var(--admin-navy-dark); text-transform: uppercase;">
+          Existing Gallery Photos ({{ gallery|length }}):
+        </p>
+        <div class="image-preview-container">
+          {% for img in gallery %}
+          <div class="img-preview-box">
+            <img src="{{ img.image_url }}" alt="Gallery Image">
+            <button type="button" class="btn-delete-img btn-delete-gallery-img" data-image-id="{{ img.id }}" title="Delete this photo">&times;</button>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+      <button type="submit" class="btn btn-primary">
+        {% if action == 'new' %}Publish Project &rarr;{% else %}Save Changes &rarr;{% endif %}
+      </button>
+      <a href="{{ url_for('admin_projects_list') }}" class="btn btn-navy">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

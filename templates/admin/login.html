@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Login | {{ company_name }}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='10' fill='%23111c33'/><path d='M20 80 L50 20 L80 80 Z' fill='none' stroke='%23ff5e14' stroke-width='10'/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+</head>
+<body style="margin: 0; background-color: var(--admin-navy-dark);">
+
+  <div class="login-wrapper">
+    <div class="login-card">
+      <div style="text-align: center; margin-bottom: 2rem;">
+        <div style="width: 48px; height: 48px; background: var(--admin-navy-dark); color: var(--admin-orange); display: inline-flex; align-items: center; justify-content: center; font-weight: 900; font-size: 1.25rem; border-radius: 2px; margin-bottom: 0.75rem; border-left: 4px solid var(--admin-orange);">
+          MC
+        </div>
+        <h2 style="font-size: 1.5rem; color: var(--admin-navy-dark); margin-bottom: 4px;">ADMIN CONTROL PORTAL</h2>
+        <p style="font-size: 0.82rem; color: var(--admin-orange); text-transform: uppercase; font-weight: 700; letter-spacing: 1px; margin: 0;">
+          {{ company_name }}
+        </p>
+      </div>
+
+      <!-- Demo Credentials Helper Banner -->
+      <div class="login-demo-helper">
+        <strong>Demo Login Credentials:</strong><br>
+        Username/Email: <code>admin</code> or <code>admin@mohammad-construction.com</code><br>
+        Password: <code>admin123</code><br>
+        <button type="button" class="demo-creds-btn" id="btnFillDemoCreds">Click to Auto-Fill Credentials</button>
+      </div>
+
+      <!-- Flash message alerts -->
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}" style="margin-bottom: 1.25rem;">
+              <span>{{ message }}</span>
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <form method="POST" action="{{ url_for('admin_login', next=request.args.get('next')) }}">
+        <div class="form-group">
+          <label class="form-label" for="username">Username or Email</label>
+          <input type="text" id="username" name="username" class="form-control" placeholder="admin or admin@mohammad-construction.com" required autofocus>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 1.75rem;">
+          <label class="form-label" for="password">Password</label>
+          <input type="password" id="password" name="password" class="form-control" placeholder="••••••••" required>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%; font-size: 1.05rem; padding: 0.85rem;">
+          Log In to Admin Panel &rarr;
+        </button>
+      </form>
+
+      <div style="text-align: center; margin-top: 1.5rem; font-size: 0.85rem;">
+        <a href="{{ url_for('home') }}" style="color: var(--admin-text-muted);">&larr; Return to Public Website</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
+</body>
+</html>

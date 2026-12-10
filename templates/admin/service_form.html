@@ -1,0 +1,94 @@
+{% extends "admin/layout.html" %}
+
+{% block page_title %}{% if action == 'new' %}Add New Service{% else %}Edit Service: {{ service.title }}{% endif %}{% endblock %}
+
+{% block admin_content %}
+<div style="margin-bottom: 1.5rem;">
+  <a href="{{ url_for('admin_services_list') }}" style="color: var(--admin-text-muted); font-size: 0.9rem;">&larr; Back to Services List</a>
+</div>
+
+<div class="card-box" style="padding: 2.25rem;">
+  <form method="POST" enctype="multipart/form-data">
+    <!-- Row 1: Title & Visibility -->
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="title">Service Title *</label>
+        <input type="text" id="title" name="title" value="{{ service.title or '' }}" class="form-control" placeholder="e.g. Reinforced Concrete (RC) Works" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="is_active">Visibility Status *</label>
+        <select id="is_active" name="is_active" class="form-control" required>
+          <option value="1" {% if (service.is_active|string) != '0' %}selected{% endif %}>Active (Shown on Website)</option>
+          <option value="0" {% if (service.is_active|string) == '0' %}selected{% endif %}>Hidden (Draft)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Row 2: Display Order & Icon -->
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="sort_order">Display Order</label>
+        <input type="number" id="sort_order" name="sort_order" value="{{ service.sort_order if service.sort_order is defined else 1 }}" class="form-control" min="0" step="1">
+        <small style="color: var(--admin-text-muted);">Lower numbers appear first on the Home and Services pages.</small>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="icon_key">Card Badge Icon</label>
+        <select id="icon_key" name="icon_key" class="form-control">
+          <option value="concrete" {% if service.icon_key == 'concrete' %}selected{% endif %}>Concrete / Structural Works</option>
+          <option value="steel" {% if service.icon_key == 'steel' %}selected{% endif %}>Structural Steel Fabrication</option>
+          <option value="water" {% if service.icon_key == 'water' %}selected{% endif %}>Water Tanks &amp; EWT</option>
+          <option value="piping" {% if service.icon_key == 'piping' %}selected{% endif %}>Drainage &amp; HDPE Piping</option>
+          <option value="finishing" {% if service.icon_key == 'finishing' %}selected{% endif %}>Skim Coating &amp; Renovations</option>
+          <option value="landscaping" {% if service.icon_key == 'landscaping' %}selected{% endif %}>External &amp; Landscaping</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Row 3: Description -->
+    <div class="form-group">
+      <label class="form-label" for="description">Service Description *</label>
+      <textarea id="description" name="description" class="form-control" rows="4" placeholder="Describe the engineering scope, methodology, and deliverables for this service..." required>{{ service.description or '' }}</textarea>
+    </div>
+
+    <!-- Row 4: Key Bullet Points -->
+    <div class="form-group">
+      <label class="form-label" for="bullet_points">Key Highlights / Scope Bullets (One point per line)</label>
+      <textarea id="bullet_points" name="bullet_points" class="form-control" rows="4" placeholder="Pile cap, ground beam &amp; slab formwork
+High-tensile steel bar bending &amp; fixing
+Water &amp; waste treatment plant RC structures">{{ service.bullet_points_raw or service.bullet_points or '' }}</textarea>
+      <small style="color: var(--admin-text-muted);">Shown as checklist items on the Services page.</small>
+    </div>
+
+    <hr style="border: none; border-top: 1px solid var(--admin-border); margin: 2rem 0;">
+
+    <!-- Service Image -->
+    <h3 style="font-size: 1.4rem; color: var(--admin-navy-dark); margin-bottom: 1.25rem;">Service Card Photo</h3>
+
+    <div class="form-group" style="background: #f8fafc; padding: 1.5rem; border: 1px dashed var(--admin-border); border-radius: 4px; margin-bottom: 1.75rem;">
+      <label class="form-label" for="cover_image_file">Upload Photo (File Upload)</label>
+      <input type="file" id="cover_image_file" name="cover_image_file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif,image/jfif,image/avif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.jfif,.avif,.bmp">
+      <small style="color: var(--admin-text-muted);">Supports JPG, PNG, WEBP, JFIF, AVIF, BMP (Max 32MB). Uploaded directly to ImageKit.io CDN.</small>
+
+      <div style="margin-top: 0.75rem;">
+        <label class="form-label" for="cover_image_url" style="font-size: 0.8rem; color: var(--admin-text-muted);">Or Image URL / Current Path:</label>
+        <input type="text" id="cover_image_url" name="cover_image_url" value="{{ service.image_url or '' }}" class="form-control" placeholder="/static/uploads/projects/gemas_rc_2.jpg or https://images.unsplash.com/...">
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <p style="font-size: 0.8rem; font-weight: 700; color: var(--admin-text-muted); text-transform: uppercase;">Photo Live Preview:</p>
+        <img id="cover_preview_img" src="{{ service.image_url or 'https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80' }}" onerror="this.src='https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80'" alt="Service Preview" style="width: 240px; height: 150px; object-fit: cover; border-radius: 2px; border: 1px solid var(--admin-border);">
+        <p id="cover_filename_text" style="font-size: 0.8rem; color: var(--admin-orange); margin-top: 4px; font-weight: 600;"></p>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+      <button type="submit" class="btn btn-primary">
+        {% if action == 'new' %}Publish Service &rarr;{% else %}Save Changes &rarr;{% endif %}
+      </button>
+      <a href="{{ url_for('admin_services_list') }}" class="btn btn-navy">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

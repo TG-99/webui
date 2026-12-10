@@ -1,0 +1,93 @@
+{% extends "admin/layout.html" %}
+
+{% block page_title %}About Us Photos{% endblock %}
+
+{% block admin_content %}
+<div style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+  <a href="{{ url_for('admin_dashboard') }}" style="color: var(--admin-text-muted); font-size: 0.9rem;">&larr; Back to Dashboard</a>
+  <div style="display: flex; gap: 0.75rem;">
+    <a href="{{ url_for('home') }}#about" target="_blank" class="btn btn-navy btn-sm">View Home About Section &nearr;</a>
+    <a href="{{ url_for('about') }}" target="_blank" class="btn btn-navy btn-sm">View About Us Page &nearr;</a>
+  </div>
+</div>
+
+<div class="card-box" style="padding: 2.25rem;">
+  <form method="POST" enctype="multipart/form-data">
+    <!-- Main About Us Featured Photo -->
+    <h3 style="font-size: 1.4rem; color: var(--admin-navy-dark); margin-bottom: 0.5rem;">Main "About Us" Featured Photo</h3>
+    <p style="font-size: 0.9rem; color: var(--admin-text-muted); margin-bottom: 1.25rem;">
+      Displayed in the About Us section on the Home page and at the top of the About Us page.
+    </p>
+
+    <div class="form-group" style="background: #f8fafc; padding: 1.5rem; border: 1px dashed var(--admin-border); border-radius: 4px; margin-bottom: 2rem;">
+      <label class="form-label" for="cover_image_file">Upload New Photo (File Upload)</label>
+      <input type="file" id="cover_image_file" name="cover_image_file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif,image/jfif,image/avif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.jfif,.avif,.bmp">
+      <small style="color: var(--admin-text-muted);">Supports JPG, PNG, WEBP, JFIF, AVIF, BMP (Max 32MB). Selected photo uploads directly to ImageKit.io CDN.</small>
+
+      <div style="margin-top: 0.75rem;">
+        <label class="form-label" for="cover_image_url" style="font-size: 0.8rem; color: var(--admin-text-muted);">Or Image URL / Current Path:</label>
+        <input type="text" id="cover_image_url" name="cover_image_url" value="{{ media.about_image }}" class="form-control" placeholder="https://ik.imagekit.io/...">
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <p style="font-size: 0.8rem; font-weight: 700; color: var(--admin-text-muted); text-transform: uppercase;">Live Preview:</p>
+        <img id="cover_preview_img" src="{{ media.about_image }}" alt="About Us Photo Preview" style="width: 300px; height: 190px; object-fit: cover; border-radius: 2px; border: 1px solid var(--admin-border);">
+        <p id="cover_filename_text" style="font-size: 0.8rem; color: var(--admin-orange); margin-top: 4px; font-weight: 600;"></p>
+      </div>
+    </div>
+
+    <hr style="border: none; border-top: 1px solid var(--admin-border); margin: 2rem 0;">
+
+    <!-- Operatives Team Showcase Photos -->
+    <h3 style="font-size: 1.4rem; color: var(--admin-navy-dark); margin-bottom: 0.5rem;">Operatives Team &amp; Site Safety Gallery (4 Photos)</h3>
+    <p style="font-size: 0.9rem; color: var(--admin-text-muted); margin-bottom: 1.5rem;">
+      Displayed in the "Our Operatives Team &amp; Site Safety" section on the About Us page.
+    </p>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem;">
+      {% for img_url in media.operatives_images %}
+      {% set idx = loop.index %}
+      <div style="background: #f8fafc; padding: 1.25rem; border: 1px solid var(--admin-border); border-radius: 4px;">
+        <label class="form-label" for="operatives_file_{{ idx }}">Team Photo #{{ idx }}</label>
+        <img id="op_preview_{{ idx }}" src="{{ img_url }}" alt="Team Photo {{ idx }}" style="width: 100%; height: 150px; object-fit: cover; border-radius: 2px; border: 1px solid var(--admin-border); margin-bottom: 0.75rem;">
+        <input type="file" id="operatives_file_{{ idx }}" name="operatives_file_{{ idx }}" class="form-control op-file-input" data-preview-id="op_preview_{{ idx }}" data-url-id="operatives_url_{{ idx }}" accept="image/png,image/jpeg,image/webp,image/gif,image/jfif,image/avif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.jfif,.avif,.bmp" style="margin-bottom: 0.5rem;">
+        <input type="text" id="operatives_url_{{ idx }}" name="operatives_url_{{ idx }}" value="{{ img_url }}" class="form-control op-url-input" data-preview-id="op_preview_{{ idx }}" data-file-id="operatives_file_{{ idx }}" placeholder="https://ik.imagekit.io/..." style="font-size: 0.82rem;">
+      </div>
+      {% endfor %}
+    </div>
+
+    <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+      <button type="submit" class="btn btn-primary">Save About Us Photos &rarr;</button>
+      <a href="{{ url_for('admin_dashboard') }}" class="btn btn-navy">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.querySelectorAll('.op-file-input').forEach(inp => {
+  inp.addEventListener('change', function() {
+    const file = this.files[0];
+    if (!file) return;
+    const preview = document.getElementById(this.dataset.previewId);
+    const urlInput = document.getElementById(this.dataset.urlId);
+    const reader = new FileReader();
+    reader.onload = e => { if (preview) preview.src = e.target.result; };
+    reader.readAsDataURL(file);
+    if (urlInput) urlInput.value = '';
+  });
+});
+document.querySelectorAll('.op-url-input').forEach(inp => {
+  inp.addEventListener('input', function() {
+    const val = this.value.trim();
+    const preview = document.getElementById(this.dataset.previewId);
+    const fileInput = document.getElementById(this.dataset.fileId);
+    if (val && preview) {
+      preview.src = val;
+      if (fileInput) fileInput.value = '';
+    }
+  });
+});
+</script>
+{% endblock %}

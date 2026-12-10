@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}500 Internal Error | {{ company_name }}{% endblock %}
+
+{% block content %}
+<div class="section-padding text-center" style="min-height: 60vh; display: flex; align-items: center; justify-content: center;">
+  <div class="container">
+    <div style="font-family: var(--font-heading); font-size: 6rem; font-weight: 900; color: var(--color-navy-dark); line-height: 1;">500</div>
+    <h1 style="font-size: 2.2rem; color: var(--color-navy-dark); margin-bottom: 1rem;">SERVER ENCOUNTERED AN ISSUE</h1>
+    <p style="color: var(--color-text-muted); font-size: 1.1rem; max-width: 500px; margin: 0 auto 2rem auto;">
+      Our engineering portal encountered an unexpected internal condition. Please try refreshing or return to the homepage.
+    </p>
+    <a href="{{ url_for('home') }}" class="btn btn-primary">Return to Homepage</a>
+  </div>
+</div>
+{% endblock %}

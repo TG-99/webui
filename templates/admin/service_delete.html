@@ -1,0 +1,33 @@
+{% extends "admin/layout.html" %}
+
+{% block page_title %}Confirm Service Deletion{% endblock %}
+
+{% block admin_content %}
+<div style="max-width: 600px; margin: 2rem auto;">
+  <div class="card-box" style="padding: 2.5rem; text-align: center; border-top: 5px solid var(--admin-red);">
+    <div style="width: 56px; height: 56px; background-color: #fee2e2; color: var(--admin-red); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1.25rem;">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+    </div>
+
+    <h2 style="font-size: 1.6rem; color: var(--admin-navy-dark); margin-bottom: 0.5rem;">Delete Service?</h2>
+    <p style="color: var(--admin-text-muted); font-size: 0.95rem; margin-bottom: 1.5rem;">
+      Are you sure you want to permanently delete <strong>"{{ service.title }}"</strong> from Construction &amp; Engineering Services?
+    </p>
+
+    <div style="background-color: var(--admin-bg); padding: 1rem; border-radius: 4px; margin-bottom: 2rem; text-align: left; font-size: 0.88rem;">
+      <p style="margin: 0 0 4px 0;"><strong>Display Order:</strong> #{{ service.sort_order }}</p>
+      <p style="margin: 0 0 4px 0;"><strong>Visibility:</strong> {{ 'Active' if service.is_active else 'Hidden' }}</p>
+      <p style="margin: 0;"><strong>Description:</strong> {{ service.description[:140] }}{% if service.description|length > 140 %}...{% endif %}</p>
+    </div>
+
+    <form method="POST">
+      <div style="display: flex; gap: 1rem; justify-content: center;">
+        <button type="submit" class="btn btn-primary" style="background-color: var(--admin-red); border-color: var(--admin-red);">
+          Yes, Delete Permanently
+        </button>
+        <a href="{{ url_for('admin_services_list') }}" class="btn btn-navy">Cancel &amp; Go Back</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

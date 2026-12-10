@@ -1,0 +1,570 @@
+{% extends "base.html" %}
+
+{% block title %}{{ company_name }} | Construction &amp; Steel Fabrication Malaysia{% endblock %}
+
+{% block content %}
+<!-- ================= HERO SECTION ================= -->
+<section class="hero-section">
+  <div class="container">
+    <div class="hero-content">
+      <div class="hero-badge">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+        CIDB GRADE G5 CONTRACTOR &bull; SSM {{ company_reg }}
+      </div>
+      <h1 class="hero-title">VERSATILE STEEL FABRICATION &amp; CIVIL CONSTRUCTION</h1>
+      <p style="font-family: var(--font-heading); font-size: 1.6rem; color: var(--color-orange); font-weight: 700; margin-bottom: 1rem; letter-spacing: 1px;">
+        MOHAMMAD CONSTRUCTION &amp; ENGINEERING SDN. BHD.
+      </p>
+      <p class="hero-subtitle">
+        Delivering reinforced concrete (RC) structures, steel fabrication, suction tanks &amp; elevated water tanks (EWT), drainage &amp; HDPE pipe systems, skim coating, and external landscaping across Peninsular Malaysia.
+      </p>
+      <div class="hero-actions">
+        <a href="#projects" class="btn btn-primary">Our Projects Portfolio</a>
+        <a href="{{ url_for('contact') }}" class="btn btn-outline-white">Contact Our Team</a>
+        <a href="{{ url_for('services') }}" class="btn btn-navy">Our Services</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CREDENTIALS BAR ================= -->
+<div class="credentials-bar">
+  <div class="container">
+    <div class="credentials-grid">
+      <div class="credential-item">
+        <div class="cred-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        </div>
+        <div class="cred-text">
+          <h4>CIDB Grade G5</h4>
+          <p>Reg: {{ cidb_reg }} (B04, CE21, M15)</p>
+        </div>
+      </div>
+
+      <div class="credential-item">
+        <div class="cred-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+        </div>
+        <div class="cred-text">
+          <h4>SSM Incorporated</h4>
+          <p>Reg No: {{ company_reg }}</p>
+        </div>
+      </div>
+
+      <div class="credential-item">
+        <div class="cred-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg>
+        </div>
+        <div class="cred-text">
+          <h4>RM 1,000,000 Capital</h4>
+          <p>1,000,000 Ordinary Shares Issued</p>
+        </div>
+      </div>
+
+      <div class="credential-item">
+        <div class="cred-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+        </div>
+        <div class="cred-text">
+          <h4>Kuala Lumpur HQ</h4>
+          <p>Sungai Besi, 57000 Kuala Lumpur</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= ABOUT US SECTION ================= -->
+<section class="section-padding" id="about">
+  <div class="container">
+    <div class="about-grid">
+      <!-- Left: Text & Credentials -->
+      <div class="about-text">
+        <span class="section-tagline">Background of the Company</span>
+        <h2 class="section-title">BUILT ON QUALITY, RELIABILITY &amp; CUSTOMER SATISFACTION</h2>
+        <p>
+          <strong>MOHAMMAD CONSTRUCTION &amp; ENGINEERING SDN. BHD.</strong> (<strong>{{ company_reg }}</strong>, incorporated 13th July 2023 and formerly Fiesta Global Sdn. Bhd. prior to its name change on 26th July 2024) is a private limited company in Malaysia specializing in steel fabrication and multidisciplinary construction works.
+        </p>
+        <p>
+          Led by our directors and experienced project management and site operatives team, we demonstrate responsiveness and flexibility in delivering reinforced concrete (RC) works, suction tanks, elevated water tanks (EWT), drainage systems, HDPE piping, architectural skim coating, external landscaping, and commercial renovations across Malaysia.
+        </p>
+
+        <div class="about-features">
+          <div class="about-feature">
+            <svg class="feature-check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <div>
+              <h4>Steel Fabrication &amp; RC Works</h4>
+            </div>
+          </div>
+
+          <div class="about-feature">
+            <svg class="feature-check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <div>
+              <h4>CIDB Grade G5 (B04, CE21, M15)</h4>
+            </div>
+          </div>
+
+          <div class="about-feature">
+            <svg class="feature-check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <div>
+              <h4>Mobilized Site Operatives</h4>
+            </div>
+          </div>
+
+          <div class="about-feature">
+            <svg class="feature-check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <div>
+              <h4>Trusted by Tier-1 Contractors</h4>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 1rem; align-items: center; margin-top: 1rem;">
+          <a href="{{ url_for('about') }}" class="btn btn-navy">Company Profile &amp; Org Chart &rarr;</a>
+          <a href="{{ url_for('contact') }}" class="btn btn-primary">Work With Us</a>
+        </div>
+      </div>
+
+      <!-- Right: Real Site Photo & Portfolio Value Badge -->
+      <div class="about-collage">
+        <img src="{{ about_media.about_image }}" alt="Elevated Water Tank Construction in Gemas" class="collage-main">
+        <div class="collage-badge">
+          <div class="badge-number">RM 26.7M+</div>
+          <div class="badge-label">Total Ongoing &amp; Completed Contract Portfolio</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= METRICS COUNTERS STRIP ================= -->
+<div class="metrics-strip">
+  <div class="container">
+    <div class="metrics-grid">
+      <div class="metric-item">
+        <div class="metric-val"><span class="counter-val" data-target="{{ total_projects }}">0</span></div>
+        <div class="metric-title">Major Project Packages</div>
+        <p class="metric-sub">Residential, Factory &amp; Treatment Plants</p>
+      </div>
+
+      <div class="metric-item">
+        <div class="metric-val"><span class="counter-val" data-target="{{ ongoing_count }}">0</span></div>
+        <div class="metric-title">Ongoing Packages</div>
+        <p class="metric-sub">Gemas &amp; Bandar Lunas, Kulim</p>
+      </div>
+
+      <div class="metric-item">
+        <div class="metric-val"><span class="counter-val" data-target="{{ completed_count }}">0</span></div>
+        <div class="metric-title">Completed Packages</div>
+        <p class="metric-sub">Banting, Kulim &amp; Kuala Lumpur</p>
+      </div>
+
+      <div class="metric-item">
+        <div class="metric-val">RM <span class="counter-val" data-target="1">0</span>M</div>
+        <div class="metric-title">Issued Share Capital</div>
+        <p class="metric-sub">100% Ordinary Cash Capital (SSM)</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= SERVICES SECTION ================= -->
+<section class="section-padding bg-light" id="services">
+  <div class="container">
+    <div class="text-center" style="margin-bottom: 3.5rem;">
+      <span class="section-tagline">Our Capabilities</span>
+      <h2 class="section-title">CORE CONSTRUCTION &amp; ENGINEERING SERVICES</h2>
+      <p class="section-subtitle">
+        Specialized project execution backed by CIDB Grade G5 registration across Building (B04), Civil Engineering (CE21), and Mechanical &amp; Electrical (M15) categories.
+      </p>
+    </div>
+
+    <div class="services-grid">
+      {% for service in services %}
+      <div class="service-card">
+        <div class="service-img-wrapper">
+          <img src="{{ service.image_url }}" alt="{{ service.title }}" loading="lazy">
+          <div class="service-icon-floating">
+            {% if service.icon_key == 'steel' %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+            {% elif service.icon_key == 'water' %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+            {% elif service.icon_key == 'piping' %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line></svg>
+            {% elif service.icon_key == 'finishing' %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="9" y1="6" x2="9" y2="6.01"></line><line x1="15" y1="6" x2="15" y2="6.01"></line><line x1="9" y1="10" x2="9" y2="10.01"></line><line x1="15" y1="10" x2="15" y2="10.01"></line></svg>
+            {% elif service.icon_key == 'landscaping' %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>
+            {% else %}
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 2 22 22 22 12 2"></polygon></svg>
+            {% endif %}
+          </div>
+        </div>
+        <div class="service-body">
+          <h3 class="service-title">{{ service.title }}</h3>
+          <p class="service-desc">{{ service.description }}</p>
+          <div class="service-footer">
+            <a href="{{ url_for('services') }}" class="service-link">View Service Specs &rarr;</a>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- ================= DYNAMIC PROJECTS PORTFOLIO SECTION ================= -->
+<section class="section-padding" id="projects">
+  <div class="container">
+    <div class="portfolio-header text-center">
+      <span class="section-tagline">Track Record Across Malaysia</span>
+      <h2 class="section-title">OUR PROJECTS PORTFOLIO</h2>
+      <p class="section-subtitle">
+        Explore our ongoing and completed contract packages across Gemas (Negeri Sembilan), Banting (Selangor), Kulim (Kedah), and Kuala Lumpur.
+      </p>
+
+      <!-- Interactive Filter Tabs -->
+      <div class="filter-nav">
+        <button class="filter-btn active" data-filter="all">
+          All Projects <span class="badge-pill">{{ total_projects }}</span>
+        </button>
+        <button class="filter-btn" data-filter="ongoing">
+          Ongoing Projects <span class="badge-pill" style="color: var(--color-orange); font-weight: bold;">{{ ongoing_count }}</span>
+        </button>
+        <button class="filter-btn" data-filter="completed">
+          Completed Projects <span class="badge-pill" style="color: var(--color-green); font-weight: bold;">{{ completed_count }}</span>
+        </button>
+        <button class="filter-btn" data-filter="Civil & RC Works">
+          RC Works
+        </button>
+        <button class="filter-btn" data-filter="Water">
+          Water, Drainage &amp; Piping
+        </button>
+        <button class="filter-btn" data-filter="Building">
+          Skim &amp; Renovation
+        </button>
+        <button class="filter-btn" data-filter="Landscaping">
+          External &amp; Landscaping
+        </button>
+      </div>
+    </div>
+
+    <!-- Dynamic Projects Grid -->
+    <div class="projects-grid" id="projectsContainer">
+      {% for project in projects %}
+      <div class="project-card" data-status="{{ project.status }}" data-category="{{ project.category }}">
+        <div class="project-thumb-wrap">
+          <img src="{{ project.cover_image }}" alt="{{ project.title }}" loading="lazy">
+          <span class="project-status-badge {% if project.status == 'Ongoing' %}badge-ongoing{% else %}badge-completed{% endif %}">
+            {{ project.status }}
+          </span>
+          <span class="project-category-badge">{{ project.category }}</span>
+        </div>
+
+        <div class="project-info">
+          <div class="project-meta-top">
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+              {{ project.location }}
+            </span>
+          </div>
+
+          <h3 class="project-title">
+            <a href="{{ url_for('project_detail', slug_or_id=project.slug or project.id) }}">{{ project.title }}</a>
+          </h3>
+
+          <p class="project-summary">{{ project.summary }}</p>
+
+          <div class="project-details-mini">
+            <div class="mini-row">
+              <span class="mini-label">Client / Main Con:</span>
+              <span class="mini-value" style="text-align: right; max-width: 65%;">{{ project.client_name }}</span>
+            </div>
+            <div class="mini-row">
+              <span class="mini-label">Duration:</span>
+              <span class="mini-value">{{ project.start_date }} - {{ project.completion_date }}</span>
+            </div>
+            {% if project.contract_value %}
+            <div class="mini-row">
+              <span class="mini-label">Contract Value:</span>
+              <span class="mini-value" style="color: var(--color-orange);">{{ project.contract_value }}</span>
+            </div>
+            {% endif %}
+          </div>
+
+          <div class="project-actions">
+            <button type="button" class="btn-project-modal" onclick="openProjectModal({{ project.id }})">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              Quick Specs
+            </button>
+            <a href="{{ url_for('project_detail', slug_or_id=project.slug or project.id) }}" class="btn-project-page" title="View Full Project Page">
+              Full Details &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="text-center" style="margin-top: 3.5rem;">
+      <a href="{{ url_for('projects') }}" class="btn btn-navy">Browse All Projects &amp; Specifications &rarr;</a>
+    </div>
+  </div>
+</section>
+
+<!-- ================= VISION, MISSION & CAPABILITIES ================= -->
+<section class="section-padding bg-light">
+  <div class="container">
+    <div class="text-center" style="margin-bottom: 3.5rem;">
+      <span class="section-tagline">Our Commitment</span>
+      <h2 class="section-title">VISION, MISSION &amp; DELIVERY STANDARDS</h2>
+      <p class="section-subtitle">
+        We combine responsive management, dedicated site personnel, and strict workmanship standards to exceed client expectations.
+      </p>
+    </div>
+
+    <div class="why-grid">
+      <div class="why-card">
+        <div class="why-icon">01</div>
+        <h3 class="why-title">Our Vision</h3>
+        <p class="why-desc">
+          To be one of the best steel fabrication and construction companies in Malaysia, continually striving for excellence to fulfil the needs and satisfaction of our customers.
+        </p>
+      </div>
+
+      <div class="why-card">
+        <div class="why-icon">02</div>
+        <h3 class="why-title">Our Mission</h3>
+        <p class="why-desc">
+          To always provide the greatest service as well as the highest quality and workmanship in our goods and works through the devotion and commitment of our personnel.
+        </p>
+      </div>
+
+      <div class="why-card">
+        <div class="why-icon">03</div>
+        <h3 class="why-title">CIDB Grade G5 Certified</h3>
+        <p class="why-desc">
+          Registered with CIDB Malaysia ({{ cidb_reg }}) across Building (B04), Civil Engineering (CE21), and Mechanical &amp; Electrical (M15) up to RM 5 Million tender capacity.
+        </p>
+      </div>
+
+      <div class="why-card">
+        <div class="why-icon">04</div>
+        <h3 class="why-title">Proven Multi-State Execution</h3>
+        <p class="why-desc">
+          Active site operations and completed handovers spanning Gemas, Banting, Bandar Lunas (Kulim), and Kuala Lumpur with RM 26.7M+ in combined project value.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= LEADERSHIP & ORGANIZATION TEAM ================= -->
+<section class="section-padding">
+  <div class="container">
+    <div class="text-center" style="margin-bottom: 3.5rem;">
+      <span class="section-tagline">Organization Chart</span>
+      <h2 class="section-title">DIRECTED BY OUR BOARD &amp; PROJECT MANAGERS</h2>
+      <p class="section-subtitle">
+        Our executive leadership, functional directors, and dedicated project managers oversee every stage from tender award to handover.
+      </p>
+    </div>
+
+    <div class="team-grid">
+      <div class="team-card">
+        <div style="height: 140px; background: linear-gradient(135deg, var(--color-navy-dark) 0%, var(--color-navy-light) 100%); display: flex; align-items: center; justify-content: center; border-bottom: 4px solid var(--color-orange);">
+          <span style="font-family: var(--font-heading); font-size: 2.5rem; font-weight: 900; color: var(--color-white); letter-spacing: 2px;">BM</span>
+        </div>
+        <div class="team-body">
+          <h3 class="team-name">Baharudin bin Maidin</h3>
+          <p class="team-role">Managing Director</p>
+          <p class="team-creds">Company Director &amp; Majority Shareholder</p>
+        </div>
+      </div>
+
+      <div class="team-card">
+        <div style="height: 140px; background: linear-gradient(135deg, var(--color-navy-dark) 0%, var(--color-navy-light) 100%); display: flex; align-items: center; justify-content: center; border-bottom: 4px solid var(--color-orange);">
+          <span style="font-family: var(--font-heading); font-size: 2.5rem; font-weight: 900; color: var(--color-white); letter-spacing: 2px;">TH</span>
+        </div>
+        <div class="team-body">
+          <h3 class="team-name">Mohammed Tanvir Hossain</h3>
+          <p class="team-role">Managing &amp; Financial Director</p>
+          <p class="team-creds">Company Director &amp; Shareholder</p>
+        </div>
+      </div>
+
+      <div class="team-card">
+        <div style="height: 140px; background: linear-gradient(135deg, var(--color-navy-medium) 0%, var(--color-navy-light) 100%); display: flex; align-items: center; justify-content: center; border-bottom: 4px solid var(--color-orange);">
+          <span style="font-family: var(--font-heading); font-size: 2.5rem; font-weight: 900; color: var(--color-orange); letter-spacing: 2px;">YE</span>
+        </div>
+        <div class="team-body">
+          <h3 class="team-name">Yeasin</h3>
+          <p class="team-role">Operation Director</p>
+          <p class="team-creds">Site Operations, Manpower &amp; Construction Execution</p>
+        </div>
+      </div>
+
+      <div class="team-card">
+        <div style="height: 140px; background: linear-gradient(135deg, var(--color-navy-medium) 0%, var(--color-navy-light) 100%); display: flex; align-items: center; justify-content: center; border-bottom: 4px solid var(--color-orange);">
+          <span style="font-family: var(--font-heading); font-size: 2.5rem; font-weight: 900; color: var(--color-orange); letter-spacing: 2px;">HA</span>
+        </div>
+        <div class="team-body">
+          <h3 class="team-name">MD Hemel Ahmed</h3>
+          <p class="team-role">Commercial Director</p>
+          <p class="team-creds">Commercial Strategy, Contracts &amp; Client Coordination</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Admin & Project Managers Strip -->
+    <div style="margin-top: 2rem; background: var(--color-gray-bg); border: 1px solid var(--color-gray-border); padding: 1.5rem 2rem; border-radius: 2px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;">
+      <div>
+        <span style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; color: var(--color-orange); letter-spacing: 1px;">Administration &amp; Site Project Management</span>
+        <p style="margin: 4px 0 0 0; color: var(--color-navy-dark); font-weight: 700; font-size: 1.02rem;">
+          Admin: Faizal Mohamed &nbsp;|&nbsp; Project Managers: MD Didar, Romjan Miah, MD Sumon &amp; Zahran Nir
+        </p>
+      </div>
+      <a href="{{ url_for('about') }}" class="btn btn-navy btn-sm">View Full Organization &amp; Operatives &rarr;</a>
+    </div>
+  </div>
+</section>
+
+<!-- ================= CLIENTS, DEVELOPERS & MAIN CONTRACTORS ================= -->
+<section class="section-padding bg-navy">
+  <div class="container">
+    <div class="text-center" style="margin-bottom: 3.5rem;">
+      <span class="section-tagline">Project Partners</span>
+      <h2 class="section-title text-white">DEVELOPERS &amp; MAIN CONTRACTORS WE SERVE</h2>
+      <p class="section-subtitle" style="color: #94a3b8;">
+        We are proud to deliver specialized construction and engineering packages alongside leading developers and main contractors in Malaysia.
+      </p>
+    </div>
+
+    <div class="testimonials-grid">
+      <div class="testimonial-card">
+        <div class="quote-icon" style="font-size: 1.4rem; letter-spacing: 1px;">RESIDENTIAL</div>
+        <p class="testimonial-text">
+          Executing four concurrent packages totaling over RM 11.74 million for the Army Family Home development in Gemas, Negeri Sembilan — covering RC Work, Suction Tank &amp; EWT, Drainage System, and Skim Coating.
+        </p>
+        <div class="testimonial-author">
+          <div class="author-info">
+            <h4>LSH &amp; Besteel Engtech Sdn Bhd</h4>
+            <p>Developer &amp; Main Contractor — Gemas, Negeri Sembilan</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="testimonial-card">
+        <div class="quote-icon" style="font-size: 1.4rem; letter-spacing: 1px;">HIGH-TECH FACTORY</div>
+        <p class="testimonial-text">
+          Delivered the RM 5.07M HDPE Pipe &amp; System package at AT&amp;S Factory (Bandar Lunas, Kulim) and currently executing the RM 7.47M External &amp; Landscaping package, alongside skim works at Ferrotec Factory.
+        </p>
+        <div class="testimonial-author">
+          <div class="author-info">
+            <h4>Exyte Malaysia, JSNT2 &amp; Kide International</h4>
+            <p>AT&amp;S &amp; Ferrotec Facilities — Kulim, Kedah</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="testimonial-card">
+        <div class="quote-icon" style="font-size: 1.4rem; letter-spacing: 1px;">TREATMENT &amp; VENUES</div>
+        <p class="testimonial-text">
+          Completed RM 1.61M Water &amp; Waste Treatment Plant RC works for ND Paper Malaysia in Banting (with China Construction Third Engineering) and the Saloma Theater &amp; Restaurant renovation at MaTiC, KL.
+        </p>
+        <div class="testimonial-author">
+          <div class="author-info">
+            <h4>ND Paper Malaysia &amp; MaTiC Kuala Lumpur</h4>
+            <p>Banting, Selangor &amp; Jalan Ampang, Kuala Lumpur</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= QUOTE / CONTACT BANNER ================= -->
+<section class="cta-banner" id="contact-banner">
+  <div class="container">
+    <div class="cta-grid">
+      <div>
+        <span class="section-tagline text-orange" style="color: var(--color-orange);">Get In Touch</span>
+        <h2 style="font-size: 2.8rem; line-height: 1.1; margin-bottom: 1.25rem; color: var(--color-white);">
+          READY TO PARTNER ON YOUR NEXT CONSTRUCTION PACKAGE?
+        </h2>
+        <p style="font-size: 1.05rem; color: #cbd5e1; margin-bottom: 2rem; line-height: 1.7;">
+          Contact our Kuala Lumpur headquarters for RC structural packages, steel fabrication, water tanks, drainage &amp; HDPE piping, skim finishing, external landscaping, or renovation inquiries.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <div style="width: 40px; height: 40px; background: rgba(255,94,20,0.2); color: var(--color-orange); display: flex; align-items: center; justify-content: center; border-radius: 2px;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+            </div>
+            <div>
+              <p style="font-size: 0.8rem; color: #94a3b8; margin: 0; text-transform: uppercase;">Phone &amp; WhatsApp</p>
+              <p style="font-size: 1.15rem; font-weight: 700; color: var(--color-white); margin: 0;">{{ phone_primary }} &nbsp;/&nbsp; {{ phone_office }}</p>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <div style="width: 40px; height: 40px; background: rgba(255,94,20,0.2); color: var(--color-orange); display: flex; align-items: center; justify-content: center; border-radius: 2px;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+            </div>
+            <div>
+              <p style="font-size: 0.8rem; color: #94a3b8; margin: 0; text-transform: uppercase;">Official Email</p>
+              <p style="font-size: 1.15rem; font-weight: 700; color: var(--color-white); margin: 0;">{{ email_tenders }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Inquiry Form Card -->
+      <div class="cta-form-card">
+        <h3>Request Project Consultation</h3>
+        <p style="font-size: 0.9rem; color: var(--color-text-muted); margin-bottom: 1.5rem;">
+          Submit your project requirements. Our commercial and operations team will evaluate your scope and respond promptly.
+        </p>
+
+        <div id="quoteFeedback" style="display: none;"></div>
+
+        <form id="quickQuoteForm">
+          <div class="form-group">
+            <label class="form-label" for="q_name">Your Name / Organization *</label>
+            <input type="text" id="q_name" name="name" class="form-control" placeholder="e.g. Project Director / Besteel Engtech Sdn Bhd" required>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <div class="form-group">
+              <label class="form-label" for="q_email">Email Address *</label>
+              <input type="email" id="q_email" name="email" class="form-control" placeholder="name@company.com" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="q_phone">Phone / WhatsApp</label>
+              <input type="tel" id="q_phone" name="phone" class="form-control" placeholder="+60 11-2100 2014">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="q_service">Primary Engineering Scope</label>
+            <select id="q_service" name="service" class="form-control">
+              {% for svc in services %}
+              <option value="{{ svc.title }}">{{ svc.title }}</option>
+              {% endfor %}
+              <option value="General Tender Inquiry">General Tender Inquiry</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="q_message">Project Location &amp; Summary *</label>
+            <textarea id="q_message" name="message" class="form-control" rows="3" placeholder="Specify estimated scope, project site location in Malaysia, and target timeline..." required></textarea>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width: 100%;">
+            Submit Project Inquiry &rarr;
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
