@@ -39,11 +39,6 @@
         <a href="{{ url_for('projects') }}" class="nav-link {% if request.endpoint in ['projects', 'project_detail'] %}active{% endif %}">Projects</a>
         <a href="{{ url_for('contact') }}" class="nav-link {% if request.endpoint == 'contact' %}active{% endif %}">Contact</a>
       </nav>
-
-      <div class="nav-actions" style="display: flex; align-items: center; gap: 0.6rem;">
-        <a href="{{ url_for('company_profile') }}" class="btn btn-outline-white btn-sm" title="Preview &amp; Export A4 Company Profile">Profile A4</a>
-        <a href="{{ url_for('contact') }}" class="btn btn-primary btn-sm">Get a Quote</a>
-      </div>
     </div>
   </header>
 
@@ -71,8 +66,8 @@
     <div class="modal-box">
       <div class="modal-header">
         <div>
-          <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-            <span id="modalStatus" class="project-status-badge badge-ongoing">Ongoing</span>
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px;">
+            <span id="modalStatus" class="project-status-badge project-status-inline badge-ongoing">Ongoing</span>
             <span id="modalCategory" style="font-size: 0.8rem; font-weight: 700; color: var(--color-orange); text-transform: uppercase;">Category</span>
           </div>
           <h2 id="modalTitle" style="font-size: 1.6rem; color: var(--color-navy-dark); line-height: 1.2;">Project Title</h2>
@@ -119,7 +114,7 @@
           </ul>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--color-gray-border); padding-top: 1.25rem;">
+        <div class="modal-footer-actions">
           <a href="#" id="modalFullPageLink" class="btn btn-navy btn-sm">Open Dedicated Project Page &rarr;</a>
           <a href="{{ url_for('contact') }}" class="btn btn-primary btn-sm">Tender / Partner With Us</a>
         </div>
