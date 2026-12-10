@@ -1,9 +1,22 @@
-import json, math, os, sys, re
+import json, math, re
 from datetime import datetime, timezone
-sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 from pymongo import MongoClient, ReturnDocument, ASCENDING
 from werkzeug.security import generate_password_hash
 from config import Config
+
+COMPANY_INFO = {
+    'company_name': 'MOHAMMAD CONSTRUCTION & ENGINEERING SDN. BHD.',
+    'company_reg': '202301026815 (1520738-A)',
+    'cidb_reg': '0120241226-WP148385',
+    'cidb_grade': 'CIDB Grade G5 (B04, CE21, M15)',
+    'phone_primary': '+60 11-2100 2014',
+    'phone_office': '+60 3-2202 7071',
+    'phone_mobile': '+60 11-2100 2014',
+    'email_primary': 'mohammadconstruction3@gmail.com',
+    'email_tenders': 'mohammadconstruction3@gmail.com',
+    'office_address': 'No.55-2 -Jalan Tasik Utama 4, Medan Niaga Tasik Damai Sungai Besi, 57000, Kuala Lumpur Wp, Malaysia',
+    'operating_hours': 'Mon - Sun: 8:00 AM - 8:00 PM',
+}
 
 DEFAULT_SERVICES = [
     {
@@ -303,7 +316,8 @@ def get_about_media():
     }
 
 
-def _parse_str_list(raw):
+def parse_str_list(raw):
+    """Parse a list, JSON array string, or newline-delimited string into stripped strings."""
     if isinstance(raw, list):
         return [str(x).strip() for x in raw if str(x).strip()]
     try:
@@ -315,6 +329,41 @@ def _parse_str_list(raw):
     return [s.strip() for s in str(raw or '').splitlines() if s.strip()]
 
 
+def format_project(doc):
+    """Return a clean dict for a project document with parsed scope_points."""
+    if not doc:
+        return None
+    p = dict(doc)
+    p.pop('_id', None)
+    p['scope_points'] = parse_str_list(p.get('scope_points'))
+    return p
+
+
+def format_service(doc):
+    """Return a clean dict for a service document with parsed bullet_points."""
+    if not doc:
+        return None
+    s = dict(doc)
+    s.pop('_id', None)
+    s['bullet_points'] = parse_str_list(s.get('bullet_points'))
+    return s
+
+
+def get_project_counts():
+    """Return (total, ongoing, completed) project counts from MongoDB."""
+    db = get_db()
+    tot = db.projects.count_documents({})
+    ong = db.projects.count_documents({'status': 'Ongoing'})
+    comp = db.projects.count_documents({'status': 'Completed'})
+    return tot, ong, comp
+
+
+def get_active_services():
+    """Return active services ordered by sort_order then id."""
+    cursor = get_db().services.find({'is_active': 1}, {'_id': 0}).sort([('sort_order', 1), ('id', 1)])
+    return [format_service(s) for s in cursor]
+
+
 def build_company_profile_data(status='all', show_values=True, include_gallery=True, include_operatives=True):
     """Assemble full corporate profile data and live MongoDB records for the A4 HTML print view."""
     db = get_db()
@@ -323,19 +372,16 @@ def build_company_profile_data(status='all', show_values=True, include_gallery=T
     if status_norm not in ('all', 'ongoing', 'completed'):
         status_norm = 'all'
 
-    total_projects = db.projects.count_documents({})
-    ongoing_count = db.projects.count_documents({'status': 'Ongoing'})
-    completed_count = db.projects.count_documents({'status': 'Completed'})
+    total_projects, ongoing_count, completed_count = get_project_counts()
 
     proj_filter = {}
     if status_norm != 'all':
         proj_filter['status'] = {'$regex': f'^{re.escape(status_norm)}$', '$options': 'i'}
 
-    projects = []
-    for doc in db.projects.find(proj_filter, {'_id': 0}).sort([('status', -1), ('id', -1)]):
-        p = dict(doc)
-        p['scope_points'] = _parse_str_list(p.get('scope_points'))
-        projects.append(p)
+    projects = [
+        format_project(doc)
+        for doc in db.projects.find(proj_filter, {'_id': 0}).sort([('status', -1), ('id', -1)])
+    ]
 
     if include_gallery and projects:
         pids = [p['id'] for p in projects]
@@ -348,38 +394,33 @@ def build_company_profile_data(status='all', show_values=True, include_gallery=T
         for p in projects:
             p['gallery'] = []
 
-    services = []
-    for doc in db.services.find({'is_active': 1}, {'_id': 0}).sort([('sort_order', 1), ('id', 1)]):
-        s = dict(doc)
-        s['bullet_points'] = _parse_str_list(s.get('bullet_points'))
-        services.append(s)
-
+    services = get_active_services()
     about_media = get_about_media()
     portfolio_summary = get_portfolio_value_summary()
 
     return {
         'company': {
-            'name': 'MOHAMMAD CONSTRUCTION & ENGINEERING SDN. BHD.',
+            'name': COMPANY_INFO['company_name'],
             'short_name': 'MOHAMMAD CONSTRUCTION',
             'sub_name': '& ENGINEERING SDN. BHD.',
-            'ssm_reg': '202301026815 (1520738-A)',
+            'ssm_reg': COMPANY_INFO['company_reg'],
             'incorporated_date': '13th July 2023',
             'renamed_date': '26th July 2024',
             'former_name': 'Fiesta Global Sdn. Bhd.',
             'share_capital': 'RM 1,000,000.00',
             'share_capital_desc': '1,000,000 Ordinary Shares Issued (100% Cash Capital)',
-            'cidb_reg': '0120241226-WP148385',
+            'cidb_reg': COMPANY_INFO['cidb_reg'],
             'cidb_valid': '26/12/2024 - 25/12/2026',
-            'cidb_grade': 'CIDB Grade G5 (B04, CE21, M15)',
+            'cidb_grade': COMPANY_INFO['cidb_grade'],
             'cidb_grade_detail': 'G5 - B (B04), CE (CE21), ME (M15)',
             'tendering_limit': 'Up to RM 5,000,000.00',
-            'phone_primary': '+60 11-2100 2014',
-            'phone_office': '+60 3-2202 7071',
-            'phone_mobile': '+60 11-2100 2014',
-            'email_primary': 'mohammadconstruction3@gmail.com',
-            'email_tenders': 'mohammadconstruction3@gmail.com',
-            'office_address': 'No.55-2 -Jalan Tasik Utama 4, Medan Niaga Tasik Damai Sungai Besi, 57000, Kuala Lumpur Wp, Malaysia',
-            'operating_hours': 'Mon - Sun: 8:00 AM - 8:00 PM',
+            'phone_primary': COMPANY_INFO['phone_primary'],
+            'phone_office': COMPANY_INFO['phone_office'],
+            'phone_mobile': COMPANY_INFO['phone_mobile'],
+            'email_primary': COMPANY_INFO['email_primary'],
+            'email_tenders': COMPANY_INFO['email_tenders'],
+            'office_address': COMPANY_INFO['office_address'],
+            'operating_hours': COMPANY_INFO['operating_hours'],
             'tagline': 'Versatile Steel Fabrication & Civil Construction',
             'hero_subtitle': (
                 'Delivering reinforced concrete (RC) structures, steel fabrication, suction tanks & elevated water tanks (EWT), '

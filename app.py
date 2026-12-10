@@ -1,4 +1,4 @@
-import os, sys, json, uuid, re
+import os, sys, uuid, re
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 from functools import wraps
 from datetime import datetime
@@ -6,9 +6,10 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 from werkzeug.security import check_password_hash
 from config import Config
 from models import (
-    init_db, get_db, next_id, now_str, generate_slug, allowed_file,
+    COMPANY_INFO, init_db, get_db, next_id, now_str, generate_slug, allowed_file,
     save_imagekit_file, pop_imagekit_file_id, get_mongo_status, get_about_media,
-    get_portfolio_value_summary, build_company_profile_data
+    get_portfolio_value_summary, build_company_profile_data,
+    format_project, format_service, get_project_counts, get_active_services
 )
 from imagekit_storage import is_imagekit_configured, upload_to_imagekit, delete_from_imagekit
 
@@ -16,48 +17,8 @@ app = Flask(__name__)
 app.config.from_object(Config)
 init_db()
 
-# --- Helpers ---
-def format_project(doc):
-    if not doc:
-        return None
-    p = dict(doc)
-    p.pop('_id', None)
-    sp = p.get('scope_points')
-    if isinstance(sp, list):
-        p['scope_points'] = sp
-    else:
-        try:
-            p['scope_points'] = json.loads(sp or '[]')
-        except Exception:
-            p['scope_points'] = [s.strip() for s in (sp or '').splitlines() if s.strip()]
-    return p
-
-def format_service(doc):
-    if not doc:
-        return None
-    s = dict(doc)
-    s.pop('_id', None)
-    bp = s.get('bullet_points')
-    if isinstance(bp, list):
-        s['bullet_points'] = bp
-    else:
-        try:
-            s['bullet_points'] = json.loads(bp or '[]')
-        except Exception:
-            s['bullet_points'] = [b.strip() for b in (bp or '').splitlines() if b.strip()]
-    return s
-
-def get_project_counts():
-    db = get_db()
-    tot = db.projects.count_documents({})
-    ong = db.projects.count_documents({'status': 'Ongoing'})
-    comp = db.projects.count_documents({'status': 'Completed'})
-    return tot, ong, comp
-
-def get_active_services():
-    db = get_db()
-    cursor = db.services.find({'is_active': 1}, {'_id': 0}).sort([('sort_order', 1), ('id', 1)])
-    return [format_service(s) for s in cursor]
+DEFAULT_PROJECT_IMAGE = "https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=1200&q=80"
+DEFAULT_SERVICE_IMAGE = "https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80"
 
 def save_upload(f, url_subpath='projects'):
     if f and f.filename and allowed_file(f.filename):
@@ -128,42 +89,56 @@ def save_gallery_images(project_id, files, urls, title, start_idx=0):
         start_idx += 1
 
 def extract_project_form(req, current_cover=None):
+    """Validate project fields first (avoiding orphan uploads), then extract and upload cover."""
     f = req.form
-    title = f.get('title', '').strip()
+    fields = {
+        'title': f.get('title', '').strip(),
+        'status': f.get('status', 'Ongoing').strip() or 'Ongoing',
+        'category': f.get('category', '').strip(),
+        'location': f.get('location', '').strip(),
+        'client_name': f.get('client_name', '').strip(),
+        'start_date': f.get('start_date', '').strip(),
+        'completion_date': f.get('completion_date', '').strip(),
+        'contract_value': f.get('contract_value', '').strip(),
+        'description': f.get('description', '').strip(),
+    }
+    fields['summary'] = f.get('summary', '').strip() or fields['title']
+    fields['scope_points'] = [s.strip().lstrip('-*•').strip() for s in f.get('scope_points', '').splitlines() if s.strip()]
+
+    if not all(fields[k] for k in ('title', 'category', 'location', 'client_name', 'description')):
+        return None
+
     uploaded_cover = save_upload(req.files.get('cover_image_file'), url_subpath='projects')
     url_cover = f.get('cover_image_url', '').strip()
-    cover = uploaded_cover or (url_cover if url_cover else current_cover) or "https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=1200&q=80"
-    scopes = [s.strip().lstrip('-*•').strip() for s in f.get('scope_points', '').splitlines() if s.strip()]
-    return {
-        'title': title, 'status': f.get('status', 'Ongoing').strip(),
-        'category': f.get('category', '').strip(), 'location': f.get('location', '').strip(),
-        'client_name': f.get('client_name', '').strip(), 'start_date': f.get('start_date', '').strip(),
-        'completion_date': f.get('completion_date', '').strip(), 'contract_value': f.get('contract_value', '').strip(),
-        'summary': f.get('summary', '').strip() or title, 'description': f.get('description', '').strip(),
-        'scope_points': scopes, 'cover_image': cover
-    }
+    fields['cover_image'] = uploaded_cover or url_cover or current_cover or DEFAULT_PROJECT_IMAGE
+    return fields
+
 
 def extract_service_form(req, current_image=None):
+    """Validate service fields first (avoiding orphan uploads), then extract and upload image."""
     f = req.form
     title = f.get('title', '').strip()
-    uploaded_img = save_upload(req.files.get('cover_image_file'), url_subpath='services')
-    url_img = f.get('cover_image_url', '').strip()
-    image_url = uploaded_img or (url_img if url_img else current_image) or "https://images.unsplash.com/photo-1541888946425-d0fbb1861593?auto=format&fit=crop&w=600&q=80"
-    bullets = [b.strip().lstrip('-*•✓').strip() for b in f.get('bullet_points', '').splitlines() if b.strip()]
+    description = f.get('description', '').strip()
+    if not title or not description:
+        return None
+
     try:
         sort_order = int(f.get('sort_order', 0) or 0)
     except ValueError:
         sort_order = 0
-    is_active = 1 if f.get('is_active', '1') == '1' else 0
+
+    uploaded_img = save_upload(req.files.get('cover_image_file'), url_subpath='services')
+    url_img = f.get('cover_image_url', '').strip()
     return {
         'title': title,
-        'description': f.get('description', '').strip(),
-        'bullet_points': bullets,
-        'image_url': image_url,
+        'description': description,
+        'bullet_points': [b.strip().lstrip('-*•✓').strip() for b in f.get('bullet_points', '').splitlines() if b.strip()],
+        'image_url': uploaded_img or url_img or current_image or DEFAULT_SERVICE_IMAGE,
         'icon_key': f.get('icon_key', 'concrete').strip() or 'concrete',
         'sort_order': sort_order,
-        'is_active': is_active,
+        'is_active': 1 if f.get('is_active', '1') == '1' else 0,
     }
+
 
 def login_required(f):
     @wraps(f)
@@ -174,24 +149,15 @@ def login_required(f):
         return f(*args, **kwargs)
     return wrap
 
+
 @app.context_processor
 def inject_global_data():
     return {
-        'company_name': 'MOHAMMAD CONSTRUCTION & ENGINEERING SDN. BHD.',
-        'company_reg': '202301026815 (1520738-A)',
-        'cidb_reg': '0120241226-WP148385',
-        'cidb_grade': 'CIDB Grade G5 (B04, CE21, M15)',
-        'phone_primary': '+60 11-2100 2014',
-        'phone_office': '+60 3-2202 7071',
-        'phone_mobile': '+60 11-2100 2014',
-        'email_primary': 'mohammadconstruction3@gmail.com',
-        'email_tenders': 'mohammadconstruction3@gmail.com',
-        'office_address': 'No.55-2 -Jalan Tasik Utama 4, Medan Niaga Tasik Damai Sungai Besi, 57000, Kuala Lumpur Wp, Malaysia',
-        'operating_hours': 'Mon - Sun: 8:00 AM - 8:00 PM',
+        **COMPANY_INFO,
         'current_year': datetime.now().year,
         'current_user': session.get('user_name'),
         'is_logged_in': 'user_id' in session,
-        'nav_services': get_active_services()
+        'nav_services': get_active_services(),
     }
 
 def _build_project_query(st, cat, q):
@@ -419,31 +385,20 @@ def admin_projects_list():
 def admin_project_new():
     if request.method == 'POST':
         data = extract_project_form(request)
-        if not data['title'] or not data['category'] or not data['location'] or not data['client_name'] or not data['description']:
+        if not data:
             flash('Please fill in all required fields (Project Name, Category, Location, Client Name, and Description).', 'danger')
             return render_template('admin/project_form.html', action='new', project=request.form)
         db = get_db()
         pid = next_id('projects')
         ts = now_str()
-        db.projects.insert_one({
+        data.update({
             'id': pid,
-            'title': data['title'],
             'slug': generate_slug(data['title'], table='projects'),
-            'status': data['status'],
-            'category': data['category'],
-            'location': data['location'],
-            'client_name': data['client_name'],
-            'start_date': data['start_date'],
-            'completion_date': data['completion_date'],
-            'contract_value': data['contract_value'],
-            'summary': data['summary'],
-            'description': data['description'],
-            'scope_points': data['scope_points'],
-            'cover_image': data['cover_image'],
             'featured': 1,
             'created_at': ts,
             'updated_at': ts,
         })
+        db.projects.insert_one(data)
         save_gallery_images(pid, request.files.getlist('gallery_files'), request.form.get('gallery_urls'), data['title'])
         flash(f'Project "{data["title"]}" successfully created and published to the portal.', 'success')
         return redirect(url_for('admin_projects_list'))
@@ -463,29 +418,13 @@ def admin_project_edit(project_id):
 
     if request.method == 'POST':
         data = extract_project_form(request, current_cover=p['cover_image'])
-        if not data['title'] or not data['category'] or not data['location'] or not data['client_name'] or not data['description']:
+        if not data:
             flash('Please fill in all required fields.', 'danger')
             return render_template('admin/project_form.html', action='edit', project=p_dict, gallery=gallery)
         old_cover = p['cover_image']
-        db.projects.update_one(
-            {'id': project_id},
-            {'$set': {
-                'title': data['title'],
-                'slug': generate_slug(data['title'], project_id=project_id, table='projects'),
-                'status': data['status'],
-                'category': data['category'],
-                'location': data['location'],
-                'client_name': data['client_name'],
-                'start_date': data['start_date'],
-                'completion_date': data['completion_date'],
-                'contract_value': data['contract_value'],
-                'summary': data['summary'],
-                'description': data['description'],
-                'scope_points': data['scope_points'],
-                'cover_image': data['cover_image'],
-                'updated_at': now_str(),
-            }}
-        )
+        data['slug'] = generate_slug(data['title'], project_id=project_id, table='projects')
+        data['updated_at'] = now_str()
+        db.projects.update_one({'id': project_id}, {'$set': data})
         if data['cover_image'] != old_cover:
             remove_file(old_cover)
         save_gallery_images(project_id, request.files.getlist('gallery_files'), request.form.get('gallery_urls'), data['title'], start_idx=len(gallery))
@@ -557,23 +496,17 @@ def admin_service_new():
     db = get_db()
     if request.method == 'POST':
         data = extract_service_form(request)
-        if not data['title'] or not data['description']:
+        if not data:
             flash('Please fill in Service Title and Description.', 'danger')
             return render_template('admin/service_form.html', action='new', service=request.form)
         ts = now_str()
-        db.services.insert_one({
+        data.update({
             'id': next_id('services'),
-            'title': data['title'],
             'slug': generate_slug(data['title'], table='services'),
-            'description': data['description'],
-            'bullet_points': data['bullet_points'],
-            'image_url': data['image_url'],
-            'icon_key': data['icon_key'],
-            'sort_order': data['sort_order'],
-            'is_active': data['is_active'],
             'created_at': ts,
             'updated_at': ts,
         })
+        db.services.insert_one(data)
         flash(f'Service "{data["title"]}" created and published.', 'success')
         return redirect(url_for('admin_services_list'))
     top = db.services.find_one({}, {'sort_order': 1}, sort=[('sort_order', -1)])
@@ -592,25 +525,14 @@ def admin_service_edit(service_id):
     svc['bullet_points_raw'] = '\n'.join(svc.get('bullet_points') or [])
 
     if request.method == 'POST':
-        data = extract_service_form(request, current_image=row['image_url'])
-        if not data['title'] or not data['description']:
+        data = extract_service_form(request, current_image=row.get('image_url'))
+        if not data:
             flash('Please fill in Service Title and Description.', 'danger')
             return render_template('admin/service_form.html', action='edit', service=svc)
-        old_image = row['image_url']
-        db.services.update_one(
-            {'id': service_id},
-            {'$set': {
-                'title': data['title'],
-                'slug': generate_slug(data['title'], project_id=service_id, table='services'),
-                'description': data['description'],
-                'bullet_points': data['bullet_points'],
-                'image_url': data['image_url'],
-                'icon_key': data['icon_key'],
-                'sort_order': data['sort_order'],
-                'is_active': data['is_active'],
-                'updated_at': now_str(),
-            }}
-        )
+        old_image = row.get('image_url')
+        data['slug'] = generate_slug(data['title'], project_id=service_id, table='services')
+        data['updated_at'] = now_str()
+        db.services.update_one({'id': service_id}, {'$set': data})
         if data['image_url'] != old_image and old_image:
             remove_file(old_image)
         flash(f'Service "{data["title"]}" updated successfully.', 'success')

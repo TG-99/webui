@@ -60,7 +60,14 @@ document.addEventListener('DOMContentLoaded', () => {
           const div = document.createElement('div');
           div.className = 'img-preview-box';
           div.title = `${file.name} (${Math.round(file.size / 1024)} KB)`;
-          div.innerHTML = `<img src="${e.target.result}" alt="Preview ${idx + 1}"><span style="position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.65); color: #fff; font-size: 0.65rem; padding: 2px 4px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${file.name}</span>`;
+          const img = document.createElement('img');
+          img.src = e.target.result;
+          img.alt = `Preview ${idx + 1}`;
+          const label = document.createElement('span');
+          label.style.cssText = 'position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.65); color: #fff; font-size: 0.65rem; padding: 2px 4px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;';
+          label.textContent = file.name;
+          div.appendChild(img);
+          div.appendChild(label);
           galleryPreviews.appendChild(div);
         };
         reader.readAsDataURL(file);

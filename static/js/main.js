@@ -43,26 +43,46 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#modalLocation').textContent = p.location;
       $('#modalValue').textContent = p.contract_value || 'Confidential';
       $('#modalDate').textContent = `${p.start_date || 'N/A'} — ${p.completion_date || 'Ongoing'}`;
-      $('#modalDesc').innerHTML = (p.description || '').replace(/\n\n/g, '<br><br>');
+      const descEl = $('#modalDesc');
+      if (descEl) {
+        descEl.textContent = '';
+        (p.description || '').split(/\n\n+/).forEach((para, idx) => {
+          if (idx > 0) {
+            descEl.appendChild(document.createElement('br'));
+            descEl.appendChild(document.createElement('br'));
+          }
+          descEl.appendChild(document.createTextNode(para));
+        });
+      }
 
       const scopeList = $('#modalScopeList');
       if (scopeList) {
-        scopeList.innerHTML = (p.scope_points || []).map(pt => `<li>${pt}</li>`).join('');
+        scopeList.textContent = '';
+        (p.scope_points || []).forEach(pt => {
+          const li = document.createElement('li');
+          li.textContent = pt;
+          scopeList.appendChild(li);
+        });
       }
       const pageLink = $('#modalFullPageLink');
       if (pageLink) pageLink.href = `/projects/${p.slug || p.id}`;
 
       const mainImg = $('#modalMainImg'), thumbs = $('#modalThumbs');
-      if (mainImg) mainImg.src = p.cover_image;
+      if (mainImg) mainImg.src = p.cover_image || '';
       if (thumbs) {
-        const allImgs = [p.cover_image, ...(p.gallery || []).map(g => g.image_url)];
-        thumbs.innerHTML = allImgs.map((src, i) => `<img src="${src}" class="modal-thumb ${i === 0 ? 'active' : ''}" alt="Photo">`).join('');
-        $$('.modal-thumb', thumbs).forEach(t => {
-          t.onclick = () => {
+        thumbs.textContent = '';
+        const allImgs = [p.cover_image, ...(p.gallery || []).map(g => g.image_url)].filter(Boolean);
+        allImgs.forEach((src, i) => {
+          const img = document.createElement('img');
+          img.src = src;
+          img.alt = 'Photo';
+          img.className = `modal-thumb ${i === 0 ? 'active' : ''}`;
+          img.onclick = () => {
             $$('.modal-thumb', thumbs).forEach(th => th.classList.remove('active'));
-            t.classList.add('active');
-            if (mainImg) mainImg.src = t.src;
+            img.classList.add('active');
+            if (mainImg) mainImg.src = src;
           };
+          thumbs.appendChild(img);
         });
       }
     } catch (e) {
