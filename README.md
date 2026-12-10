@@ -29,7 +29,7 @@ For testing and administrating the portal:
 
 | Field | Value |
 | :--- | :--- |
-| **Admin Login URL** | [http://127.0.0.1:5000/admin/login](http://127.0.0.1:5000/admin/login) |
+| **Admin Login URL** | [http://127.0.0.1:8000/admin/login](http://127.0.0.1:8000/admin/login) |
 | **Username** | `admin` *(or `admin@mohammad-construction.com`)* |
 | **Password** | `admin123` |
 | **Auto-Fill Feature** | A **"Click to Auto-Fill Credentials"** button is built directly onto the login page for instant 1-click testing. |
@@ -99,5 +99,5 @@ For testing and administrating the portal:
      python app.py
      ```
 2. **Open in browser**:
-   - Public Website: [http://127.0.0.1:5000](http://127.0.0.1:5000)
-   - Admin Control Panel: [http://127.0.0.1:5000/admin/login](http://127.0.0.1:5000/admin/login)
+   - Public Website: [http://127.0.0.1:8000](http://127.0.0.1:8000)
+   - Admin Control Panel: [http://127.0.0.1:8000/admin/login](http://127.0.0.1:8000/admin/login)

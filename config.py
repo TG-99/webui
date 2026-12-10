@@ -25,6 +25,9 @@ _load_dotenv(os.path.join(BASE_DIR, '.env'))
 class Config:
     BASE_DIR = BASE_DIR
     SECRET_KEY = os.environ.get('SECRET_KEY', 'mohammad-construction-super-secure-secret-key-2025')
+    HOST = os.environ.get('HOST', '0.0.0.0')
+    PORT = int(os.environ.get('PORT', 8000) or 8000)
+    DEBUG = os.environ.get('FLASK_DEBUG', 'false').lower() in ('1', 'true', 'yes')
     MAX_CONTENT_LENGTH = 32 * 1024 * 1024  # 32 MB max upload
     ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'jfif', 'avif', 'bmp', 'svg', 'tiff', 'heic'}
     MONGODB_URI = os.environ.get('MONGODB_URI', '')
