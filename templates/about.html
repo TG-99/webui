@@ -8,9 +8,14 @@
   <div class="container">
     <span class="section-tagline" style="color: var(--color-orange);">Corporate Profile</span>
     <h1 style="font-size: 3.2rem; color: var(--color-white); margin-bottom: 0.75rem;">ABOUT OUR COMPANY</h1>
-    <p style="color: #cbd5e1; font-size: 1.15rem; max-width: 760px; margin: 0;">
+    <p style="color: #cbd5e1; font-size: 1.15rem; max-width: 760px; margin: 0 0 1.5rem 0;">
       A Malaysian private limited construction and steel fabrication company registered with SSM ({{ company_reg }}) and CIDB Grade G5 ({{ cidb_reg }}), delivering residential, industrial, water infrastructure, and renovation works across Malaysia.
     </p>
+    <div style="display: flex; flex-wrap: wrap; gap: 0.75rem;">
+      <a href="{{ url_for('company_profile') }}" class="btn btn-primary btn-sm">
+        Preview &amp; Print A4 Profile
+      </a>
+    </div>
   </div>
 </div>
 

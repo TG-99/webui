@@ -119,17 +119,18 @@
           </div>
         </div>
 
-        <div style="display: flex; gap: 1rem; align-items: center; margin-top: 1rem;">
+        <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 1rem;">
           <a href="{{ url_for('about') }}" class="btn btn-navy">Company Profile &amp; Org Chart &rarr;</a>
-          <a href="{{ url_for('contact') }}" class="btn btn-primary">Work With Us</a>
+          <a href="{{ url_for('company_profile') }}" class="btn btn-primary">Export A4 Profile</a>
+          <a href="{{ url_for('contact') }}" class="btn btn-navy">Work With Us</a>
         </div>
       </div>
 
       <!-- Right: Real Site Photo & Portfolio Value Badge -->
       <div class="about-collage">
         <img src="{{ about_media.about_image }}" alt="Elevated Water Tank Construction in Gemas" class="collage-main">
-        <div class="collage-badge">
-          <div class="badge-number">RM 26.7M+</div>
+        <div class="collage-badge" title="Total Contract Portfolio: {{ portfolio_exact }}">
+          <div class="badge-number">{{ portfolio_value }}</div>
           <div class="badge-label">Total Ongoing &amp; Completed Contract Portfolio</div>
         </div>
       </div>
@@ -352,7 +353,7 @@
         <div class="why-icon">04</div>
         <h3 class="why-title">Proven Multi-State Execution</h3>
         <p class="why-desc">
-          Active site operations and completed handovers spanning Gemas, Banting, Bandar Lunas (Kulim), and Kuala Lumpur with RM 26.7M+ in combined project value.
+          Active site operations and completed handovers spanning Gemas, Banting, Bandar Lunas (Kulim), and Kuala Lumpur with {{ portfolio_value }} in combined project value.
         </p>
       </div>
     </div>

@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Company Profile (A4) | {{ profile.company.name }}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/mcel-logo-icon.png') }}">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Barlow:wght@500;600;700&family=Roboto:wght@300;400;500;700&display=swap">
+  <style>
+    :root {
+      --navy-dark: #111c33;
+      --navy-med: #192436;
+      --navy-light: #22324d;
+      --orange: #ff5e14;
+      --orange-hover: #e04f0f;
+      --orange-light: #fff0e9;
+      --green: #059669;
+      --green-light: #ecfdf5;
+      --gray-bg: #f8f9fa;
+      --gray-border: #e2e8f0;
+      --text-main: #334155;
+      --text-muted: #64748b;
+      --font-heading: 'Barlow Condensed', sans-serif;
+      --font-body: 'Roboto', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font-body);
+      color: var(--text-main);
+      background: #cbd5e1;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    h1, h2, h3, h4 {
+      font-family: var(--font-heading);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      line-height: 1.15;
+    }
+
+    /* ================= SCREEN PREVIEW TOOLBAR ================= */
+    .export-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--navy-dark);
+      color: #fff;
+      border-bottom: 3px solid var(--orange);
+      padding: 0.75rem 1.25rem;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    .toolbar-inner {
+      max-width: 210mm;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-title {
+      font-family: var(--font-heading);
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: #fff;
+    }
+
+    .toolbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+      font-size: 0.82rem;
+    }
+
+    .toolbar-controls select {
+      background: var(--navy-light);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 0.35rem 0.6rem;
+      border-radius: 3px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+
+    .toolbar-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      color: #e2e8f0;
+      user-select: none;
+    }
+
+    .toolbar-check input {
+      accent-color: var(--orange);
+      cursor: pointer;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .t-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-heading);
+      font-weight: 700;
+      font-size: 0.88rem;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      padding: 0.45rem 0.9rem;
+      border-radius: 3px;
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.2s ease;
+    }
+
+    .t-btn-orange { background: var(--orange); color: #fff; border-color: var(--orange); }
+    .t-btn-orange:hover { background: var(--orange-hover); }
+    .t-btn-outline { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.45); }
+    .t-btn-outline:hover { background: #fff; color: var(--navy-dark); }
+    .t-btn-muted { background: var(--navy-light); color: #cbd5e1; border-color: rgba(255, 255, 255, 0.15); }
+    .t-btn-muted:hover { color: #fff; border-color: #fff; }
+
+    /* ================= A4 SHEET ARCHITECTURE ================= */
+    .a4-workspace {
+      padding: 18px 12px 48px;
+    }
+
+    .a4-cover {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 0 auto 22px auto;
+      background: var(--navy-dark);
+      color: #fff;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18mm 16mm 14mm 20mm;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.25);
+      overflow: hidden;
+      break-after: page;
+      page-break-after: always;
+    }
+
+    .a4-cover::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 7mm;
+      background: var(--orange);
+    }
+
+    .cover-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14mm;
+    }
+
+    .cover-monogram {
+      width: 58px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cover-monogram img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .cover-badge {
+      display: inline-block;
+      background: var(--navy-light);
+      border: 1px solid var(--orange);
+      color: var(--orange);
+      font-family: var(--font-heading);
+      font-weight: 700;
+      font-size: 0.85rem;
+      letter-spacing: 1px;
+      padding: 4px 12px;
+      margin-bottom: 5mm;
+    }
+
+    .cover-title {
+      font-size: 2.55rem;
+      font-weight: 900;
+      color: #fff;
+      margin-bottom: 3mm;
+    }
+
+    .cover-tagline {
+      font-family: var(--font-heading);
+      font-size: 1.3rem;
+      color: var(--orange);
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      margin-bottom: 4mm;
+    }
+
+    .cover-subtitle {
+      font-size: 0.96rem;
+      color: #cbd5e1;
+      max-width: 165mm;
+      margin-bottom: 8mm;
+    }
+
+    .cover-hero-photo {
+      width: 100%;
+      height: 68mm;
+      object-fit: cover;
+      border: 1.5px solid var(--orange);
+      margin-bottom: 8mm;
+      display: block;
+    }
+
+    .cover-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 3.5mm;
+      margin-bottom: 7mm;
+    }
+
+    .cover-kpi {
+      background: var(--navy-med);
+      border: 1px solid var(--navy-light);
+      border-top: 2.5px solid var(--orange);
+      padding: 3.5mm;
+    }
+
+    .cover-kpi-val {
+      font-family: var(--font-heading);
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--orange);
+      margin-bottom: 1mm;
+    }
+
+    .cover-kpi-label {
+      font-family: var(--font-heading);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #fff;
+      text-transform: uppercase;
+    }
+
+    .cover-kpi-sub {
+      font-size: 0.7rem;
+      color: #94a3b8;
+      margin-top: 1mm;
+    }
+
+    .cover-footer-box {
+      background: var(--navy-med);
+      border-left: 3px solid var(--orange);
+      padding: 4mm 5mm;
+      font-size: 0.82rem;
+    }
+
+    /* Flowing A4 Document Container */
+    .a4-document {
+      width: 210mm;
+      margin: 0 auto;
+      background: #fff;
+      padding: 13mm 14mm;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+    }
+
+    .doc-running-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid var(--orange);
+      padding-bottom: 3mm;
+      margin-bottom: 6mm;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .doc-running-header strong {
+      font-family: var(--font-heading);
+      font-size: 0.95rem;
+      color: var(--navy-dark);
+      letter-spacing: 0.5px;
+    }
+
+    .a4-section {
+      margin-bottom: 8mm;
+    }
+
+    .a4-section-pagebreak {
+      break-before: page;
+      page-break-before: always;
+    }
+
+    .sec-head {
+      border-left: 4px solid var(--orange);
+      padding-left: 3.5mm;
+      margin-bottom: 4.5mm;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    .sec-tag {
+      font-family: var(--font-heading);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--orange);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+    }
+
+    .sec-title {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--navy-dark);
+    }
+
+    .sec-sub {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      margin-top: 1mm;
+    }
+
+    /* Overview Grid */
+    .overview-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 6mm;
+      align-items: start;
+      margin-bottom: 5mm;
+    }
+
+    .overview-text p {
+      font-size: 0.86rem;
+      margin-bottom: 2.5mm;
+      text-align: justify;
+    }
+
+    .reg-card {
+      border: 1px solid var(--gray-border);
+      background: #fff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .reg-photo {
+      width: 100%;
+      height: 40mm;
+      object-fit: cover;
+      display: block;
+    }
+
+    .reg-card-title {
+      background: var(--navy-dark);
+      color: #fff;
+      font-family: var(--font-heading);
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 2mm 3mm;
+      letter-spacing: 0.5px;
+    }
+
+    .reg-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.76rem;
+    }
+
+    .reg-table td {
+      padding: 1.8mm 2.8mm;
+      border-top: 1px solid var(--gray-border);
+      vertical-align: top;
+    }
+
+    .reg-table td:first-child {
+      font-weight: 700;
+      color: var(--text-muted);
+      width: 34%;
+      background: var(--gray-bg);
+    }
+
+    .reg-table td:last-child {
+      font-weight: 600;
+      color: var(--navy-dark);
+    }
+
+    /* Vision / Mission / Core 3-col */
+    .vm-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .vm-card {
+      border: 1px solid var(--gray-border);
+      border-top: 3px solid var(--orange);
+      padding: 3.5mm;
+      background: #fff;
+    }
+
+    .vm-card.navy { border-top-color: var(--navy-dark); }
+    .vm-card.green { border-top-color: var(--green); }
+
+    .vm-card h3 {
+      font-size: 1rem;
+      color: var(--navy-dark);
+      margin-bottom: 2mm;
+    }
+
+    .vm-card p, .vm-card li {
+      font-size: 0.79rem;
+      color: var(--text-main);
+    }
+
+    .vm-card ul {
+      list-style: none;
+    }
+
+    .vm-card li {
+      margin-bottom: 1.2mm;
+    }
+
+    /* Organization Chart */
+    .org-directors {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4mm;
+      margin-bottom: 3.5mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .dir-card {
+      background: var(--navy-dark);
+      color: #fff;
+      border-left: 4px solid var(--orange);
+      padding: 3.5mm 4mm;
+    }
+
+    .dir-role {
+      font-family: var(--font-heading);
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--orange);
+      text-transform: uppercase;
+    }
+
+    .dir-name {
+      font-size: 1.05rem;
+      color: #fff;
+      margin: 0.5mm 0;
+    }
+
+    .dir-sub {
+      font-size: 0.74rem;
+      color: #94a3b8;
+    }
+
+    .org-functional {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3.5mm;
+      margin-bottom: 3.5mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .func-card {
+      background: var(--gray-bg);
+      border: 1px solid var(--gray-border);
+      border-left: 3.5px solid var(--navy-dark);
+      padding: 3mm 3.5mm;
+    }
+
+    .func-card h4 {
+      font-size: 0.98rem;
+      color: var(--navy-dark);
+      margin: 0.5mm 0;
+    }
+
+    .func-card p {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .pm-strip {
+      background: #fff;
+      border: 1px solid var(--gray-border);
+      border-left: 4px solid var(--green);
+      padding: 2.8mm 4mm;
+      margin-bottom: 4mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .safety-box {
+      background: var(--navy-dark);
+      color: #e2e8f0;
+      padding: 4mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .safety-photos {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 2.5mm;
+      margin-top: 3mm;
+    }
+
+    .safety-photos img {
+      width: 100%;
+      height: 26mm;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      display: block;
+    }
+
+    /* Services */
+    .services-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3.5mm;
+      margin-bottom: 5mm;
+    }
+
+    .svc-row {
+      display: grid;
+      grid-template-columns: 40mm 1fr;
+      gap: 4mm;
+      border: 1px solid var(--gray-border);
+      border-left: 3.5px solid var(--orange);
+      padding: 3.2mm;
+      background: #fff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .svc-thumb {
+      width: 40mm;
+      height: 28mm;
+      object-fit: cover;
+      background: var(--gray-bg);
+      border: 1px solid var(--gray-border);
+      display: block;
+    }
+
+    .svc-title {
+      font-size: 1.02rem;
+      color: var(--navy-dark);
+      margin-bottom: 1mm;
+    }
+
+    .svc-desc {
+      font-size: 0.8rem;
+      color: var(--text-main);
+      margin-bottom: 1.5mm;
+    }
+
+    .svc-bullets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.5mm 4mm;
+      list-style: none;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .svc-bullets li::before {
+      content: "✓ ";
+      color: var(--orange);
+      font-weight: 700;
+    }
+
+    .cidb-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 3mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .cidb-box {
+      background: var(--gray-bg);
+      border: 1px solid var(--gray-border);
+      border-top: 3px solid var(--orange);
+      padding: 3mm;
+    }
+
+    .cidb-box.navy { border-top-color: var(--navy-dark); }
+    .cidb-box h4 { font-size: 0.9rem; color: var(--navy-dark); }
+    .cidb-box .grade { font-size: 0.82rem; font-weight: 700; color: var(--orange); margin: 0.8mm 0; }
+    .cidb-box.navy .grade { color: var(--navy-dark); }
+    .cidb-box p { font-size: 0.72rem; color: var(--text-muted); }
+
+    /* Partners */
+    .partners-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3.5mm;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .partner-card {
+      background: var(--navy-med);
+      color: #cbd5e1;
+      border-top: 3px solid var(--orange);
+      padding: 3.5mm;
+    }
+
+    .partner-sector {
+      font-family: var(--font-heading);
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--orange);
+      letter-spacing: 0.6px;
+    }
+
+    .partner-client {
+      font-size: 0.95rem;
+      color: #fff;
+      margin: 1mm 0 1.5mm;
+    }
+
+    .partner-summary {
+      font-size: 0.75rem;
+      line-height: 1.45;
+    }
+
+    /* Projects Table & Detailed Cards */
+    .proj-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.75rem;
+      margin-bottom: 6mm;
+    }
+
+    .proj-table th {
+      background: var(--navy-dark);
+      color: #fff;
+      font-family: var(--font-heading);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      text-align: left;
+      padding: 2.2mm 2.5mm;
+      border: 1px solid var(--navy-dark);
+    }
+
+    .proj-table td {
+      padding: 2mm 2.5mm;
+      border: 1px solid var(--gray-border);
+      vertical-align: top;
+    }
+
+    .proj-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .proj-table tr:nth-child(even) td {
+      background: var(--gray-bg);
+    }
+
+    .status-pill {
+      display: inline-block;
+      font-family: var(--font-heading);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 2px;
+    }
+
+    .pill-ongoing { background: var(--orange-light); color: var(--orange); border: 1px solid var(--orange); }
+    .pill-completed { background: var(--green-light); color: var(--green); border: 1px solid var(--green); }
+
+    .proj-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 4.5mm;
+    }
+
+    .proj-card {
+      border: 1px solid var(--gray-border);
+      border-top: 3px solid var(--orange);
+      padding: 3.8mm;
+      background: #fff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .proj-card.completed { border-top-color: var(--green); }
+
+    .proj-card-top {
+      display: grid;
+      grid-template-columns: 48mm 1fr;
+      gap: 4mm;
+      margin-bottom: 2.5mm;
+    }
+
+    .proj-cover {
+      width: 48mm;
+      height: 32mm;
+      object-fit: cover;
+      border: 1px solid var(--gray-border);
+      background: var(--gray-bg);
+      display: block;
+    }
+
+    .proj-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1.2mm 3mm;
+      font-size: 0.76rem;
+      margin-top: 1.8mm;
+      background: var(--gray-bg);
+      padding: 2mm 2.5mm;
+      border: 1px solid var(--gray-border);
+    }
+
+    .proj-meta-item span {
+      color: var(--text-muted);
+      font-weight: 600;
+      display: block;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+    }
+
+    .proj-desc {
+      font-size: 0.8rem;
+      color: var(--text-main);
+      margin-bottom: 2mm;
+    }
+
+    .proj-scopes {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1mm 4mm;
+      font-size: 0.76rem;
+      color: var(--text-main);
+    }
+
+    .proj-scopes li::before {
+      content: "• ";
+      color: var(--orange);
+      font-weight: 800;
+    }
+
+    .proj-gallery {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2.5mm;
+      margin-top: 2.5mm;
+    }
+
+    .proj-gallery img {
+      width: 100%;
+      height: 24mm;
+      object-fit: cover;
+      border: 1px solid var(--gray-border);
+      display: block;
+    }
+
+    .doc-end-footer {
+      margin-top: 8mm;
+      padding-top: 3.5mm;
+      border-top: 2px solid var(--navy-dark);
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* ================= PRINT RULES ================= */
+    @page {
+      size: A4 portrait;
+      margin: 12mm 13mm;
+    }
+
+    @page :first {
+      margin: 0;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .a4-workspace {
+        padding: 0;
+      }
+      .a4-cover {
+        width: 210mm;
+        height: 297mm;
+        min-height: 297mm;
+        margin: 0;
+        box-shadow: none;
+      }
+      .a4-document {
+        width: 100%;
+        padding: 0;
+        margin: 0;
+        box-shadow: none;
+      }
+    }
+
+    @media screen and (max-width: 860px) {
+      .a4-cover, .a4-document {
+        width: 100%;
+        min-height: auto;
+      }
+      .overview-grid, .vm-grid, .org-directors, .org-functional, .cidb-grid, .partners-grid, .cover-kpis, .svc-row, .proj-card-top, .proj-scopes {
+        grid-template-columns: 1fr;
+      }
+      .svc-thumb, .proj-cover {
+        width: 100%;
+        height: 44mm;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ================= INTERACTIVE PREVIEW & EXPORT BAR ================= -->
+  <div class="export-toolbar no-print">
+    <div class="toolbar-inner">
+      <div class="toolbar-left">
+        <a href="{{ url_for('about') }}" class="t-btn t-btn-muted">&larr; Back to Site</a>
+        <span class="toolbar-title">A4 Corporate Profile Export</span>
+      </div>
+
+      <form method="GET" action="{{ url_for('company_profile') }}" class="toolbar-controls" id="profileFilterForm">
+        <select name="status" aria-label="Project status filter" onchange="this.form.submit()">
+          <option value="all" {% if profile.options.status == 'all' %}selected{% endif %}>All Projects ({{ profile.metrics.total_projects }})</option>
+          <option value="ongoing" {% if profile.options.status == 'ongoing' %}selected{% endif %}>Ongoing Only ({{ profile.metrics.ongoing_count }})</option>
+          <option value="completed" {% if profile.options.status == 'completed' %}selected{% endif %}>Completed Only ({{ profile.metrics.completed_count }})</option>
+        </select>
+
+        <input type="hidden" name="show_values" value="0">
+        <label class="toolbar-check">
+          <input type="checkbox" name="show_values" value="1" {% if profile.options.show_values %}checked{% endif %} onchange="this.form.submit()">
+          Contract Values
+        </label>
+
+        <input type="hidden" name="include_gallery" value="0">
+        <label class="toolbar-check">
+          <input type="checkbox" name="include_gallery" value="1" {% if profile.options.include_gallery %}checked{% endif %} onchange="this.form.submit()">
+          Project Galleries
+        </label>
+
+        <input type="hidden" name="include_operatives" value="0">
+        <label class="toolbar-check">
+          <input type="checkbox" name="include_operatives" value="1" {% if profile.options.include_operatives %}checked{% endif %} onchange="this.form.submit()">
+          Site Team Photos
+        </label>
+      </form>
+
+      <div class="toolbar-actions">
+        <button type="button" class="t-btn t-btn-orange" onclick="window.print()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+          Print / Save A4 PDF
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="a4-workspace">
+    <!-- ================= PAGE 1: A4 COVER SHEET ================= -->
+    <section class="a4-cover">
+      <div>
+        <div class="cover-brand">
+          <div class="cover-monogram">
+            <img src="{{ url_for('static', filename='images/mcel-logo-icon.png') }}" alt="{{ profile.company.name }} Logo">
+          </div>
+          <div>
+            <div style="font-family: var(--font-heading); font-size: 1.35rem; font-weight: 800; letter-spacing: 0.6px;">{{ profile.company.short_name }}</div>
+            <div style="font-family: var(--font-heading); font-size: 0.85rem; color: var(--orange); font-weight: 700; letter-spacing: 0.8px;">{{ profile.company.sub_name }}</div>
+          </div>
+        </div>
+
+        <span class="cover-badge">CORPORATE PROFILE &amp; CAPABILITY STATEMENT</span>
+        <h1 class="cover-title">{{ profile.company.name }}</h1>
+        <p class="cover-tagline">{{ profile.company.tagline }}</p>
+        <p class="cover-subtitle">{{ profile.company.hero_subtitle }}</p>
+
+        {% if profile.about_media.about_image %}
+        <img src="{{ profile.about_media.about_image }}" alt="{{ profile.company.name }}" class="cover-hero-photo" onerror="this.style.display='none'">
+        {% endif %}
+      </div>
+
+      <div>
+        <div class="cover-kpis">
+          <div class="cover-kpi">
+            <div class="cover-kpi-val">{{ profile.metrics.total_projects }}</div>
+            <div class="cover-kpi-label">Project Packages</div>
+            <div class="cover-kpi-sub">{{ profile.metrics.ongoing_count }} Ongoing &bull; {{ profile.metrics.completed_count }} Completed</div>
+          </div>
+          <div class="cover-kpi">
+            <div class="cover-kpi-val">{{ profile.metrics.portfolio_value }}</div>
+            <div class="cover-kpi-label">Portfolio Value</div>
+            <div class="cover-kpi-sub">Combined Contract Track Record</div>
+          </div>
+          <div class="cover-kpi">
+            <div class="cover-kpi-val">GRADE G5</div>
+            <div class="cover-kpi-label">CIDB Malaysia</div>
+            <div class="cover-kpi-sub">B04, CE21, M15 (Up to RM 5M)</div>
+          </div>
+          <div class="cover-kpi">
+            <div class="cover-kpi-val">RM 1.0M</div>
+            <div class="cover-kpi-label">Paid-Up Capital</div>
+            <div class="cover-kpi-sub">SSM {{ profile.company.ssm_reg }}</div>
+          </div>
+        </div>
+
+        <div class="cover-footer-box">
+          <div style="font-family: var(--font-heading); font-size: 0.82rem; font-weight: 700; color: var(--orange); letter-spacing: 0.6px; margin-bottom: 1mm;">
+            MALAYSIA HEADQUARTERS &amp; TENDER CORRESPONDENCE
+          </div>
+          <div style="color: #fff; margin-bottom: 1.5mm;">{{ profile.company.office_address }}</div>
+          <div style="color: #cbd5e1; font-size: 0.78rem;">
+            Tel: {{ profile.company.phone_office }} (Office) &nbsp;|&nbsp; {{ profile.company.phone_mobile }} (Mobile) &nbsp;|&nbsp; Email: {{ profile.company.email_primary }}
+          </div>
+          <div style="color: #94a3b8; font-size: 0.72rem; margin-top: 1.5mm;">
+            Generated dynamically from live company portal &bull; {{ profile.options.generated_at }}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DYNAMIC FLOWING A4 SECTIONS ================= -->
+    <div class="a4-document">
+      <div class="doc-running-header">
+        <strong>{{ profile.company.name }}</strong>
+        <span>SSM {{ profile.company.ssm_reg }} &bull; {{ profile.company.cidb_grade }}</span>
+      </div>
+
+      <!-- 1. Corporate Overview & Vision/Mission -->
+      <section class="a4-section">
+        <div class="sec-head">
+          <div class="sec-tag">Corporate Overview</div>
+          <h2 class="sec-title">Background, Registration &amp; Governance</h2>
+          <p class="sec-sub">Incorporated in Malaysia with SSM &amp; CIDB Grade G5 certification across Building, Civil, and M&amp;E works.</p>
+        </div>
+
+        <div class="overview-grid">
+          <div class="overview-text">
+            {% for para in profile.company.overview_paragraphs %}
+            <p>{{ para }}</p>
+            {% endfor %}
+          </div>
+
+          <div class="reg-card">
+            {% if profile.about_media.about_image %}
+            <img src="{{ profile.about_media.about_image }}" alt="Site Operations" class="reg-photo" onerror="this.style.display='none'">
+            {% endif %}
+            <div class="reg-card-title">STATUTORY CREDENTIALS</div>
+            <table class="reg-table">
+              <tr><td>SSM Reg. No</td><td>{{ profile.company.ssm_reg }}</td></tr>
+              <tr><td>Incorporated</td><td>{{ profile.company.incorporated_date }} (Renamed {{ profile.company.renamed_date }})</td></tr>
+              <tr><td>Share Capital</td><td>{{ profile.company.share_capital }}</td></tr>
+              <tr><td>CIDB Reg. No</td><td>{{ profile.company.cidb_reg }}</td></tr>
+              <tr><td>CIDB Validity</td><td>{{ profile.company.cidb_valid }}</td></tr>
+              <tr><td>Grades</td><td>{{ profile.company.cidb_grade_detail }}</td></tr>
+              <tr><td>Tender Limit</td><td>{{ profile.company.tendering_limit }}</td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="vm-grid">
+          <div class="vm-card">
+            <h3>Our Vision</h3>
+            <p>{{ profile.vision }}</p>
+          </div>
+          <div class="vm-card navy">
+            <h3>Our Mission</h3>
+            <p>{{ profile.mission }}</p>
+          </div>
+          <div class="vm-card green">
+            <h3>Core Nature of Business</h3>
+            <ul>
+              {% for title, desc in profile.core_business %}
+              <li><strong>{{ title }}:</strong> {{ desc }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Organization Chart & Site Safety -->
+      <section class="a4-section">
+        <div class="sec-head">
+          <div class="sec-tag">Organization Chart</div>
+          <h2 class="sec-title">Management, Project Leadership &amp; Site Safety</h2>
+          <p class="sec-sub">Structured corporate governance and site execution led by our Board of Directors and Project Managers.</p>
+        </div>
+
+        <div class="org-directors">
+          {% for d in profile.leadership.directors %}
+          <div class="dir-card">
+            <div class="dir-role">{{ d.role }}</div>
+            <h4 class="dir-name">{{ d.name }}</h4>
+            <div class="dir-sub">{{ d.sub }}</div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <div class="org-functional">
+          {% for f in profile.leadership.functional %}
+          <div class="func-card">
+            <div class="dir-role">{{ f.role }}</div>
+            <h4>{{ f.name }}</h4>
+            <p>{{ f.sub }}</p>
+          </div>
+          {% endfor %}
+        </div>
+
+        <div class="pm-strip">
+          <div style="font-family: var(--font-heading); font-size: 0.74rem; font-weight: 700; color: var(--green); text-transform: uppercase;">On-Site Project Management Team</div>
+          <div style="font-weight: 700; font-size: 0.9rem; color: var(--navy-dark);">
+            {{ profile.leadership.project_managers | join('  •  ') }}
+          </div>
+        </div>
+
+        <div class="safety-box">
+          <div style="font-family: var(--font-heading); font-size: 0.78rem; font-weight: 700; color: var(--orange); letter-spacing: 0.6px;">ON-SITE WORKFORCE &amp; HSE COMPLIANCE</div>
+          <p style="font-size: 0.8rem; margin-top: 1mm;">{{ profile.company.safety_summary }}</p>
+          {% if profile.options.include_operatives and profile.about_media.operatives_images %}
+          <div class="safety-photos">
+            {% for img_url in profile.about_media.operatives_images %}
+            <img src="{{ img_url }}" alt="Operatives Team {{ loop.index }}" onerror="this.style.display='none'">
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </section>
+
+      <!-- 3. Services & CIDB Specializations -->
+      <section class="a4-section">
+        <div class="sec-head">
+          <div class="sec-tag">Our Capabilities</div>
+          <h2 class="sec-title">Core Construction &amp; Engineering Services</h2>
+          <p class="sec-sub">Active capabilities registered under CIDB Grade G5 (B04, CE21, M15).</p>
+        </div>
+
+        <div class="services-list">
+          {% for svc in profile.services %}
+          <div class="svc-row">
+            <img src="{{ svc.image_url }}" alt="{{ svc.title }}" class="svc-thumb" onerror="this.style.display='none'">
+            <div>
+              <h3 class="svc-title">{{ loop.index }}. {{ svc.title }}</h3>
+              <p class="svc-desc">{{ svc.description }}</p>
+              {% if svc.bullet_points %}
+              <ul class="svc-bullets">
+                {% for pt in svc.bullet_points %}
+                <li>{{ pt }}</li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <div class="cidb-grid">
+          {% for cat in profile.cidb_categories %}
+          <div class="cidb-box {% if loop.last %}navy{% endif %}">
+            <h4>{{ cat.code }}</h4>
+            <div class="grade">{{ cat.grade }}</div>
+            <p>{{ cat.desc }}</p>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- 4. Project Partners -->
+      <section class="a4-section">
+        <div class="sec-head">
+          <div class="sec-tag">Project Partners</div>
+          <h2 class="sec-title">Developers &amp; Main Contractors We Serve</h2>
+        </div>
+
+        <div class="partners-grid">
+          {% for partner in profile.partners %}
+          <div class="partner-card">
+            <div class="partner-sector">{{ partner.sector }}</div>
+            <h4 class="partner-client">{{ partner.client }}</h4>
+            <p class="partner-summary">{{ partner.summary }}</p>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- 5. Dynamic Projects Portfolio -->
+      <section class="a4-section a4-section-pagebreak">
+        <div class="sec-head">
+          <div class="sec-tag">Track Record Across Malaysia</div>
+          <h2 class="sec-title">Projects Portfolio &amp; Contract Schedule</h2>
+          <p class="sec-sub">Showing {{ profile.projects|length }} project package(s) — Filter: {{ profile.options.status|title }}.</p>
+        </div>
+
+        {% if profile.projects %}
+        <table class="proj-table">
+          <thead>
+            <tr>
+              <th style="width: 6%;">#</th>
+              <th>Project Title</th>
+              <th style="width: 24%;">Client / Main Con</th>
+              <th style="width: 17%;">Location</th>
+              <th style="width: 11%;">Status</th>
+              {% if profile.options.show_values %}
+              <th style="width: 14%;">Contract Value</th>
+              {% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in profile.projects %}
+            <tr>
+              <td>{{ loop.index }}</td>
+              <td><strong>{{ p.title }}</strong><br><span style="color: var(--text-muted); font-size: 0.7rem;">{{ p.category }}</span></td>
+              <td>{{ p.client_name }}</td>
+              <td>{{ p.location }}</td>
+              <td>
+                <span class="status-pill {% if p.status == 'Ongoing' %}pill-ongoing{% else %}pill-completed{% endif %}">{{ p.status }}</span>
+              </td>
+              {% if profile.options.show_values %}
+              <td><strong style="color: var(--navy-dark);">{{ p.contract_value or '-' }}</strong></td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <div class="proj-cards">
+          {% for p in profile.projects %}
+          <article class="proj-card {% if p.status != 'Ongoing' %}completed{% endif %}">
+            <div class="proj-card-top">
+              <img src="{{ p.cover_image }}" alt="{{ p.title }}" class="proj-cover" onerror="this.style.display='none'">
+              <div>
+                <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 1mm;">
+                  <span class="status-pill {% if p.status == 'Ongoing' %}pill-ongoing{% else %}pill-completed{% endif %}">{{ p.status }}</span>
+                  <span style="font-family: var(--font-heading); font-size: 0.78rem; font-weight: 700; color: var(--orange); text-transform: uppercase;">{{ p.category }}</span>
+                </div>
+                <h3 style="font-size: 1.08rem; color: var(--navy-dark);">{{ loop.index }}. {{ p.title }}</h3>
+
+                <div class="proj-meta-grid">
+                  <div class="proj-meta-item"><span>Client / Main Con</span>{{ p.client_name or '-' }}</div>
+                  <div class="proj-meta-item"><span>Location</span>{{ p.location or '-' }}</div>
+                  <div class="proj-meta-item"><span>Timeline</span>{{ p.start_date or '-' }} to {{ p.completion_date or '-' }}</div>
+                  {% if profile.options.show_values %}
+                  <div class="proj-meta-item"><span>Contract Value</span><strong style="color: var(--orange);">{{ p.contract_value or '-' }}</strong></div>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+
+            {% if p.description or p.summary %}
+            <p class="proj-desc">{{ p.description or p.summary }}</p>
+            {% endif %}
+
+            {% if p.scope_points %}
+            <div style="font-family: var(--font-heading); font-size: 0.78rem; font-weight: 700; color: var(--navy-dark); margin-bottom: 1mm;">KEY SCOPE DELIVERABLES</div>
+            <ul class="proj-scopes">
+              {% for sp in p.scope_points %}
+              <li>{{ sp }}</li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+
+            {% if profile.options.include_gallery and p.gallery %}
+            <div class="proj-gallery">
+              {% for g in p.gallery[:3] %}
+              <img src="{{ g.image_url }}" alt="{{ p.title }} Gallery {{ loop.index }}" onerror="this.style.display='none'">
+              {% endfor %}
+            </div>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p style="color: var(--text-muted); font-style: italic;">No projects matched the selected filter.</p>
+        {% endif %}
+      </section>
+
+      <div class="doc-end-footer">
+        <span>&copy; {{ profile.options.year }} {{ profile.company.name }} &bull; {{ profile.company.office_address }}</span>
+        <span>{{ profile.company.phone_primary }} &bull; {{ profile.company.email_primary }}</span>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>

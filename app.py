@@ -7,7 +7,8 @@ from werkzeug.security import check_password_hash
 from config import Config
 from models import (
     init_db, get_db, next_id, now_str, generate_slug, allowed_file,
-    save_imagekit_file, pop_imagekit_file_id, get_mongo_status, get_about_media
+    save_imagekit_file, pop_imagekit_file_id, get_mongo_status, get_about_media,
+    get_portfolio_value_summary, build_company_profile_data
 )
 from imagekit_storage import is_imagekit_configured, upload_to_imagekit, delete_from_imagekit
 
@@ -211,15 +212,44 @@ def home():
     projects = [format_project(p) for p in db.projects.find({}, {'_id': 0}).sort([('status', -1), ('id', -1)])]
     services_list = get_active_services()
     tot, ong, comp = get_project_counts()
+    portfolio = get_portfolio_value_summary(projects)
     return render_template('index.html', projects=projects, services=services_list,
                            about_media=get_about_media(),
-                           total_projects=tot, ongoing_count=ong, completed_count=comp)
+                           total_projects=tot, ongoing_count=ong, completed_count=comp,
+                           portfolio_value=portfolio['short_label'],
+                           portfolio_exact=portfolio['exact_label'])
+
+def _parse_profile_export_args(args):
+    """Parse query options for the A4 company profile print view."""
+    status = args.get('status', 'all').strip().lower()
+    # Multi-value fallback for HTML checkbox + hidden 0 pair: last value wins
+    def _flag(name, default=True):
+        vals = args.getlist(name) if hasattr(args, 'getlist') else []
+        raw = vals[-1] if vals else args.get(name)
+        if raw is None:
+            return default
+        return str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
+
+    return {
+        'status': status,
+        'show_values': _flag('show_values', True),
+        'include_gallery': _flag('include_gallery', True),
+        'include_operatives': _flag('include_operatives', True),
+    }
+
 
 @app.route('/about')
 def about():
     tot, _, comp = get_project_counts()
     return render_template('about.html', about_media=get_about_media(),
                            total_projects=tot, completed_count=comp)
+
+
+@app.route('/company-profile')
+def company_profile():
+    opts = _parse_profile_export_args(request.args)
+    profile = build_company_profile_data(**opts)
+    return render_template('company_profile.html', profile=profile)
 
 @app.route('/services')
 def services():

@@ -7,7 +7,7 @@
   <meta name="description" content="MOHAMMAD CONSTRUCTION & ENGINEERING SDN. BHD. (202301026815 / 1520738-A) is a Malaysian CIDB Grade G5 construction and steel fabrication contractor specializing in RC works, building construction, drainage systems, suction tanks & EWT, HDPE piping, and renovations.">
   
   <!-- Favicon icon -->
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='10' fill='%23111c33'/><path d='M20 80 L50 20 L80 80 Z' fill='none' stroke='%23ff5e14' stroke-width='10'/><path d='M35 80 L50 45 L65 80 Z' fill='%23ff5e14'/></svg>">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/mcel-logo-icon.png') }}">
   
   <!-- CSS Stylesheets -->
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -15,36 +15,12 @@
 </head>
 <body>
 
-  <!-- ================= TOP UTILITY BAR ================= -->
-  <aside class="top-bar" aria-label="Company contact information and operating hours">
-    <div class="container top-bar-inner">
-      <div class="top-bar-left">
-        <span class="top-item">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
-          <a href="tel:{{ phone_primary }}">{{ phone_primary }}</a> (Malaysia HQ)
-        </span>
-        <span class="top-item">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-          <a href="mailto:{{ email_primary }}">{{ email_primary }}</a>
-        </span>
-        <span class="top-item">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-          {{ operating_hours }}
-        </span>
-      </div>
-    </div>
-  </aside>
-
   <!-- ================= STICKY MAIN NAVIGATION ================= -->
   <header class="main-header">
     <div class="container navbar">
       <a href="{{ url_for('home') }}" class="brand-logo">
         <div class="brand-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <polygon points="12 2 2 22 22 22 12 2"></polygon>
-            <line x1="12" y1="11" x2="12" y2="17"></line>
-            <line x1="9" y1="17" x2="15" y2="17"></line>
-          </svg>
+          <img src="{{ url_for('static', filename='images/mcel-logo-icon.png') }}" alt="{{ company_name }} Logo">
         </div>
         <div class="brand-text">
           <span class="brand-name">MOHAMMAD CONSTRUCTION</span>
@@ -64,7 +40,8 @@
         <a href="{{ url_for('contact') }}" class="nav-link {% if request.endpoint == 'contact' %}active{% endif %}">Contact</a>
       </nav>
 
-      <div class="nav-actions">
+      <div class="nav-actions" style="display: flex; align-items: center; gap: 0.6rem;">
+        <a href="{{ url_for('company_profile') }}" class="btn btn-outline-white btn-sm" title="Preview &amp; Export A4 Company Profile">Profile A4</a>
         <a href="{{ url_for('contact') }}" class="btn btn-primary btn-sm">Get a Quote</a>
       </div>
     </div>
@@ -156,10 +133,8 @@
       <div class="footer-grid">
         <!-- Col 1: Company Profile -->
         <div class="footer-col">
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 1.25rem;">
-            <div style="width: 36px; height: 36px; background: var(--color-orange); color: var(--color-white); display: flex; align-items: center; justify-content: center; font-weight: 900; border-radius: 2px;">
-              MC
-            </div>
+          <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 1.25rem;">
+            <img src="{{ url_for('static', filename='images/mcel-logo-icon.png') }}" alt="{{ company_name }} Logo" style="width: 60px; height: 44px; object-fit: contain; flex-shrink: 0;">
             <div>
               <h3 style="font-family: var(--font-heading); font-size: 1.2rem; color: var(--color-white); line-height: 1.1;">MOHAMMAD CONSTRUCTION</h3>
               <p style="font-size: 0.72rem; color: var(--color-orange); margin: 0; text-transform: uppercase; font-weight: 700;">& Engineering Sdn. Bhd.</p>
@@ -191,6 +166,7 @@
           <ul class="footer-links">
             <li><a href="{{ url_for('home') }}">Home Page</a></li>
             <li><a href="{{ url_for('about') }}">About Our Company</a></li>
+            <li><a href="{{ url_for('company_profile') }}">Company Profile (A4 Print)</a></li>
             <li><a href="{{ url_for('services') }}">Our Services</a></li>
             <li><a href="{{ url_for('projects', status='ongoing') }}">Ongoing Projects</a></li>
             <li><a href="{{ url_for('projects', status='completed') }}">Completed Projects</a></li>
@@ -224,7 +200,7 @@
           &copy; {{ current_year }} <strong>{{ company_name }}</strong>. All Rights Reserved. CIDB Grade G5 Registered Contractor.
         </div>
         <div style="display: flex; gap: 1.5rem;">
-          <a href="{{ url_for('about') }}">Company Profile</a>
+          <a href="{{ url_for('company_profile') }}">Company Profile (A4)</a>
           <a href="{{ url_for('contact') }}">Contact &amp; Inquiries</a>
         </div>
       </div>
