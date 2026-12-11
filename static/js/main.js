@@ -37,7 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#modalTitle').textContent = p.title;
       const st = $('#modalStatus');
       st.textContent = p.status;
-      st.className = `project-status-badge ${p.status === 'Ongoing' ? 'badge-ongoing' : 'badge-completed'}`;
+      st.className = `project-status-badge project-status-inline ${p.status === 'Ongoing' ? 'badge-ongoing' : 'badge-completed'}`;
       $('#modalCategory').textContent = p.category;
       $('#modalClient').textContent = p.client_name;
       $('#modalLocation').textContent = p.location;

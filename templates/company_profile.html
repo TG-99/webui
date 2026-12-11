@@ -719,8 +719,9 @@
     /* Projects Table & Detailed Cards */
     .proj-table {
       width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       margin-bottom: 6mm;
     }
 
@@ -728,17 +729,19 @@
       background: var(--navy-dark);
       color: #fff;
       font-family: var(--font-heading);
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       text-transform: uppercase;
       text-align: left;
-      padding: 2.2mm 2.5mm;
+      padding: 2.2mm 2.2mm;
       border: 1px solid var(--navy-dark);
     }
 
     .proj-table td {
-      padding: 2mm 2.5mm;
+      padding: 2mm 2.2mm;
       border: 1px solid var(--gray-border);
       vertical-align: top;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     .proj-table tr {
@@ -753,11 +756,14 @@
     .status-pill {
       display: inline-block;
       font-family: var(--font-heading);
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-weight: 700;
       text-transform: uppercase;
-      padding: 1px 6px;
+      padding: 1px 5px;
       border-radius: 2px;
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
     }
 
     .pill-ongoing { background: var(--orange-light); color: var(--orange); border: 1px solid var(--orange); }
@@ -1210,20 +1216,22 @@
         <div class="sec-head">
           <div class="sec-tag">Track Record Across Malaysia</div>
           <h2 class="sec-title">Projects Portfolio &amp; Contract Schedule</h2>
-          <p class="sec-sub">Showing {{ profile.projects|length }} project package(s) — Filter: {{ profile.options.status|title }}.</p>
+          <p class="sec-sub">
+            {% if profile.options.status == 'ongoing' %}Ongoing construction and engineering contract packages across Malaysia.{% elif profile.options.status == 'completed' %}Completed construction and engineering contract packages across Malaysia.{% else %}Ongoing and completed construction and engineering contract packages across Malaysia.{% endif %}
+          </p>
         </div>
 
         {% if profile.projects %}
         <table class="proj-table">
           <thead>
             <tr>
-              <th style="width: 6%;">#</th>
-              <th>Project Title</th>
-              <th style="width: 24%;">Client / Main Con</th>
-              <th style="width: 17%;">Location</th>
-              <th style="width: 11%;">Status</th>
+              <th style="width: 5%;">#</th>
+              <th style="width: {{ '31%' if profile.options.show_values else '43%' }};">Project Title</th>
+              <th style="width: {{ '24%' if profile.options.show_values else '26%' }};">Client / Main Con</th>
+              <th style="width: {{ '13%' if profile.options.show_values else '14%' }};">Location</th>
+              <th style="width: 12%;">Status</th>
               {% if profile.options.show_values %}
-              <th style="width: 14%;">Contract Value</th>
+              <th style="width: 15%;">Contract Value</th>
               {% endif %}
             </tr>
           </thead>

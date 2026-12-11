@@ -40,6 +40,17 @@
         <a href="{{ url_for('contact') }}" class="nav-link {% if request.endpoint == 'contact' %}active{% endif %}">Contact</a>
       </nav>
     </div>
+
+    <!-- ================= SLIM COMPANY ADDRESS BAR ================= -->
+    <div class="header-location-bar" aria-label="Company headquarters address">
+      <div class="container header-location-inner">
+        <a href="https://maps.google.com/?q=No.55-2+Jalan+Tasik+Utama+4+Medan+Niaga+Tasik+Damai+Sungai+Besi+57000+Kuala+Lumpur" target="_blank" rel="noopener" class="header-loc-link">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+          <span class="header-loc-label">HQ:</span>
+          <span>{{ office_address }}</span>
+        </a>
+      </div>
+    </div>
   </header>
 
   <!-- Flash Messages -->

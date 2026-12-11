@@ -306,6 +306,68 @@ ul {
 }
 
 /* ===================================================================
+   SLIM HEADER ADDRESS BAR
+=================================================================== */
+.header-location-bar {
+  background-color: var(--color-navy-dark);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.45rem 0;
+}
+
+.header-location-inner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.header-loc-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.header-loc-link svg {
+  color: var(--color-orange);
+  flex-shrink: 0;
+}
+
+.header-loc-label {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  color: var(--color-orange);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.header-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(255, 94, 20, 0.14);
+  color: var(--color-orange);
+  border: 1px solid rgba(255, 94, 20, 0.4);
+  border-radius: 3px;
+  padding: 1px 7px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: var(--transition);
+}
+
+.header-loc-link:hover {
+  color: var(--color-white);
+}
+
+.header-loc-link:hover .header-loc-pill {
+  background: var(--color-orange);
+  border-color: var(--color-orange);
+  color: var(--color-white);
+}
+
+/* ===================================================================
    HERO SECTION
 =================================================================== */
 .hero-section {
@@ -365,50 +427,6 @@ ul {
   display: flex;
   gap: 1.25rem;
   flex-wrap: wrap;
-}
-
-/* Key Credentials Bar */
-.credentials-bar {
-  background-color: var(--color-navy-medium);
-  border-top: 3px solid var(--color-orange);
-  padding: 1.5rem 0;
-  color: var(--color-white);
-}
-
-.credentials-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 1.5rem;
-}
-
-.credential-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.cred-icon {
-  width: 42px;
-  height: 42px;
-  background-color: rgba(255, 94, 20, 0.12);
-  color: var(--color-orange);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.cred-text h4 {
-  font-size: 1.1rem;
-  margin-bottom: 2px;
-  color: var(--color-white);
-}
-
-.cred-text p {
-  font-size: 0.85rem;
-  color: var(--color-text-light);
-  margin-bottom: 0;
 }
 
 /* ===================================================================
@@ -515,7 +533,7 @@ ul {
 .metrics-strip {
   background-color: var(--color-navy-dark);
   color: var(--color-white);
-  padding: 3.5rem 0;
+  padding: 1.5rem 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -1494,7 +1512,8 @@ textarea.form-control {
   margin-bottom: 0.65rem;
 }
 
-.project-status-inline {
+.project-status-inline,
+.modal-header .project-status-badge {
   position: static !important;
   display: inline-block;
 }

@@ -27,53 +27,6 @@
   </div>
 </section>
 
-<!-- ================= CREDENTIALS BAR ================= -->
-<div class="credentials-bar">
-  <div class="container">
-    <div class="credentials-grid">
-      <div class="credential-item">
-        <div class="cred-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        </div>
-        <div class="cred-text">
-          <h4>CIDB Grade G5</h4>
-          <p>Reg: {{ cidb_reg }} (B04, CE21, M15)</p>
-        </div>
-      </div>
-
-      <div class="credential-item">
-        <div class="cred-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-        </div>
-        <div class="cred-text">
-          <h4>SSM Incorporated</h4>
-          <p>Reg No: {{ company_reg }}</p>
-        </div>
-      </div>
-
-      <div class="credential-item">
-        <div class="cred-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg>
-        </div>
-        <div class="cred-text">
-          <h4>RM 1,000,000 Capital</h4>
-          <p>1,000,000 Ordinary Shares Issued</p>
-        </div>
-      </div>
-
-      <div class="credential-item">
-        <div class="cred-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-        </div>
-        <div class="cred-text">
-          <h4>Kuala Lumpur HQ</h4>
-          <p>Sungai Besi, 57000 Kuala Lumpur</p>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- ================= ABOUT US SECTION ================= -->
 <section class="section-padding" id="about">
   <div class="container">
@@ -161,9 +114,9 @@
       </div>
 
       <div class="metric-item">
-        <div class="metric-val">RM <span class="counter-val" data-target="1">0</span>M</div>
-        <div class="metric-title">Issued Share Capital</div>
-        <p class="metric-sub">100% Ordinary Cash Capital (SSM)</p>
+        <div class="metric-val"><span class="counter-val" data-target="{{ clients|length }}">0</span></div>
+        <div class="metric-title" style="white-space: nowrap;">Clients &amp; Partners</div>
+        <p class="metric-sub">Clients, Partners &amp; Main Contractors</p>
       </div>
     </div>
   </div>
