@@ -34,6 +34,7 @@
     <table class="admin-table">
       <thead>
         <tr>
+          <th>Order</th>
           <th>Thumbnail</th>
           <th>Project Title & Scope</th>
           <th>Status</th>
@@ -47,6 +48,9 @@
       <tbody>
         {% for project in projects %}
         <tr>
+          <td style="font-weight: 700; color: var(--admin-navy-dark); text-align: center; width: 64px;">
+            #{{ project.sort_order if project.sort_order is defined else project.id }}
+          </td>
           <td>
             <img src="{{ project.cover_image }}" alt="Thumbnail" class="table-thumb">
           </td>

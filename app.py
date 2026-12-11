@@ -6,7 +6,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 from werkzeug.security import check_password_hash
 from config import Config
 from models import (
-    COMPANY_INFO, init_db, get_db, next_id, now_str, generate_slug, allowed_file,
+    COMPANY_INFO, PROJECT_SORT, init_db, get_db, next_id, now_str, generate_slug, allowed_file,
     save_imagekit_file, pop_imagekit_file_id, get_mongo_status, get_about_media,
     get_portfolio_value_summary, build_company_profile_data,
     format_project, format_service, get_project_counts, get_active_services
@@ -88,6 +88,13 @@ def save_gallery_images(project_id, files, urls, title, start_idx=0):
         })
         start_idx += 1
 
+def _parse_int(val, default=0):
+    try:
+        return int(val or default)
+    except (TypeError, ValueError):
+        return default
+
+
 def extract_project_form(req, current_cover=None):
     """Validate project fields first (avoiding orphan uploads), then extract and upload cover."""
     f = req.form
@@ -101,6 +108,7 @@ def extract_project_form(req, current_cover=None):
         'completion_date': f.get('completion_date', '').strip(),
         'contract_value': f.get('contract_value', '').strip(),
         'description': f.get('description', '').strip(),
+        'sort_order': _parse_int(f.get('sort_order'), 0),
     }
     fields['summary'] = f.get('summary', '').strip() or fields['title']
     fields['scope_points'] = [s.strip().lstrip('-*•').strip() for s in f.get('scope_points', '').splitlines() if s.strip()]
@@ -122,11 +130,6 @@ def extract_service_form(req, current_image=None):
     if not title or not description:
         return None
 
-    try:
-        sort_order = int(f.get('sort_order', 0) or 0)
-    except ValueError:
-        sort_order = 0
-
     uploaded_img = save_upload(req.files.get('cover_image_file'), url_subpath='services')
     url_img = f.get('cover_image_url', '').strip()
     return {
@@ -135,7 +138,7 @@ def extract_service_form(req, current_image=None):
         'bullet_points': [b.strip().lstrip('-*•✓').strip() for b in f.get('bullet_points', '').splitlines() if b.strip()],
         'image_url': uploaded_img or url_img or current_image or DEFAULT_SERVICE_IMAGE,
         'icon_key': f.get('icon_key', 'concrete').strip() or 'concrete',
-        'sort_order': sort_order,
+        'sort_order': _parse_int(f.get('sort_order'), 0),
         'is_active': 1 if f.get('is_active', '1') == '1' else 0,
     }
 
@@ -175,7 +178,7 @@ def _build_project_query(st, cat, q):
 @app.route('/')
 def home():
     db = get_db()
-    projects = [format_project(p) for p in db.projects.find({}, {'_id': 0}).sort([('status', -1), ('id', -1)])]
+    projects = [format_project(p) for p in db.projects.find({}, {'_id': 0}).sort(PROJECT_SORT)]
     services_list = get_active_services()
     tot, ong, comp = get_project_counts()
     portfolio = get_portfolio_value_summary(projects)
@@ -228,7 +231,7 @@ def projects():
     cat = request.args.get('category', 'all').strip()
     q = request.args.get('q', '').strip()
     filt = _build_project_query(st, cat, q)
-    items = [format_project(p) for p in db.projects.find(filt, {'_id': 0}).sort([('status', -1), ('id', -1)])]
+    items = [format_project(p) for p in db.projects.find(filt, {'_id': 0}).sort(PROJECT_SORT)]
     categories = sorted([c for c in db.projects.distinct('category') if c])
     tot, ong, comp = get_project_counts()
     return render_template('projects.html', projects=items, categories=categories, active_status=st,
@@ -287,7 +290,7 @@ def api_projects():
     cat = request.args.get('category', 'all').strip()
     q = request.args.get('q', '').strip()
     filt = _build_project_query(st, cat, q)
-    results = [format_project(r) for r in db.projects.find(filt, {'_id': 0}).sort([('status', -1), ('id', -1)])]
+    results = [format_project(r) for r in db.projects.find(filt, {'_id': 0}).sort(PROJECT_SORT)]
     return jsonify({'success': True, 'count': len(results), 'projects': results})
 
 @app.route('/api/projects/<int:project_id>')
@@ -371,7 +374,7 @@ def admin_projects_list():
     db = get_db()
     st, q = request.args.get('status', 'all').strip(), request.args.get('q', '').strip()
     filt = _build_project_query(st, 'all', q)
-    projs = [format_project(p) for p in db.projects.find(filt, {'_id': 0}).sort('id', -1)]
+    projs = [format_project(p) for p in db.projects.find(filt, {'_id': 0}).sort(PROJECT_SORT)]
     counts = {
         doc['_id']: doc['cnt']
         for doc in db.project_images.aggregate([{'$group': {'_id': '$project_id', 'cnt': {'$sum': 1}}}])
@@ -383,12 +386,12 @@ def admin_projects_list():
 @app.route('/admin/projects/new', methods=['GET', 'POST'])
 @login_required
 def admin_project_new():
+    db = get_db()
     if request.method == 'POST':
         data = extract_project_form(request)
         if not data:
             flash('Please fill in all required fields (Project Name, Category, Location, Client Name, and Description).', 'danger')
             return render_template('admin/project_form.html', action='new', project=request.form)
-        db = get_db()
         pid = next_id('projects')
         ts = now_str()
         data.update({
@@ -402,7 +405,9 @@ def admin_project_new():
         save_gallery_images(pid, request.files.getlist('gallery_files'), request.form.get('gallery_urls'), data['title'])
         flash(f'Project "{data["title"]}" successfully created and published to the portal.', 'success')
         return redirect(url_for('admin_projects_list'))
-    return render_template('admin/project_form.html', action='new', project={})
+    top = db.projects.find_one({}, {'sort_order': 1}, sort=[('sort_order', -1)])
+    next_order = (int(top['sort_order']) if top and top.get('sort_order') is not None else 0) + 1
+    return render_template('admin/project_form.html', action='new', project={'sort_order': next_order})
 
 @app.route('/admin/projects/<int:project_id>/edit', methods=['GET', 'POST'])
 @login_required

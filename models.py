@@ -199,6 +199,13 @@ def init_db():
             'updated_at': now_str(),
         })
 
+    if db.projects.count_documents({'sort_order': {'$exists': False}}) > 0:
+        top = db.projects.find_one({'sort_order': {'$exists': True}}, {'sort_order': 1}, sort=[('sort_order', -1)])
+        next_order = (int(top['sort_order']) if top and top.get('sort_order') is not None else 0) + 1
+        for p in db.projects.find({'sort_order': {'$exists': False}}, {'_id': 1}).sort([('status', -1), ('id', -1)]):
+            db.projects.update_one({'_id': p['_id']}, {'$set': {'sort_order': next_order}})
+            next_order += 1
+
 
 def generate_slug(title, project_id=None, table='projects'):
     assert table in ('projects', 'services')
@@ -349,6 +356,9 @@ def format_service(doc):
     return s
 
 
+PROJECT_SORT = [('sort_order', 1), ('id', -1)]
+
+
 def get_project_counts():
     """Return (total, ongoing, completed) project counts from MongoDB."""
     db = get_db()
@@ -380,7 +390,7 @@ def build_company_profile_data(status='all', show_values=True, include_gallery=T
 
     projects = [
         format_project(doc)
-        for doc in db.projects.find(proj_filter, {'_id': 0}).sort([('status', -1), ('id', -1)])
+        for doc in db.projects.find(proj_filter, {'_id': 0}).sort(PROJECT_SORT)
     ]
 
     if include_gallery and projects:
