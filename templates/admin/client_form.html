@@ -1,0 +1,68 @@
+{% extends "admin/layout.html" %}
+
+{% block page_title %}{% if action == 'new' %}Add New Client{% else %}Edit Client: {{ client.name }}{% endif %}{% endblock %}
+
+{% block admin_content %}
+<div style="margin-bottom: 1.5rem;">
+  <a href="{{ url_for('admin_clients_list') }}" style="color: var(--admin-text-muted); font-size: 0.9rem;">&larr; Back to Clients List</a>
+</div>
+
+<div class="card-box" style="padding: 2.25rem; max-width: 820px;">
+  <form method="POST" enctype="multipart/form-data">
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="name">Client / Company Name *</label>
+        <input type="text" id="name" name="name" value="{{ client.name or '' }}" class="form-control" placeholder="e.g. Besteel Engtech Sdn Bhd" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="subtitle">Role / Sector (Optional)</label>
+        <input type="text" id="subtitle" name="subtitle" value="{{ client.subtitle or '' }}" class="form-control" placeholder="e.g. Main Contractor / Developer">
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label class="form-label" for="sort_order">Display Order</label>
+        <input type="number" id="sort_order" name="sort_order" value="{{ client.sort_order if client.sort_order is defined else 1 }}" class="form-control" min="0" step="1">
+        <small style="color: var(--admin-text-muted);">Lower numbers appear first in the Clients section.</small>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="is_active">Visibility Status *</label>
+        <select id="is_active" name="is_active" class="form-control" required>
+          <option value="1" {% if (client.is_active|string) != '0' %}selected{% endif %}>Active (Shown on Website)</option>
+          <option value="0" {% if (client.is_active|string) == '0' %}selected{% endif %}>Hidden (Draft)</option>
+        </select>
+      </div>
+    </div>
+
+    <hr style="border: none; border-top: 1px solid var(--admin-border); margin: 1.75rem 0;">
+
+    <h3 style="font-size: 1.3rem; color: var(--admin-navy-dark); margin-bottom: 1rem;">Client Company Logo (Optional)</h3>
+    <div class="form-group" style="background: #f8fafc; padding: 1.5rem; border: 1px dashed var(--admin-border); border-radius: 4px;">
+      <label class="form-label" for="cover_image_file">Upload Company Logo (PNG, JPG, WEBP, SVG)</label>
+      <input type="file" id="cover_image_file" name="cover_image_file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.svg">
+      <small style="color: var(--admin-text-muted);">Transparent PNG or clean landscape logo works best. Leave blank to display a company monogram badge.</small>
+
+      <div style="margin-top: 0.75rem;">
+        <label class="form-label" for="cover_image_url" style="font-size: 0.8rem; color: var(--admin-text-muted);">Or Logo Image URL (clear to remove logo):</label>
+        <input type="text" id="cover_image_url" name="cover_image_url" value="{{ client.logo_url or '' }}" class="form-control" placeholder="https://...">
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <p style="font-size: 0.8rem; font-weight: 700; color: var(--admin-text-muted); text-transform: uppercase;">Logo Preview:</p>
+        <img id="cover_preview_img" src="{{ client.logo_url or '' }}" alt="Logo Preview" style="width: 200px; height: 96px; object-fit: contain; background: #fff; padding: 8px; border-radius: 2px; border: 1px solid var(--admin-border); {% if not client.logo_url %}display: none;{% endif %}">
+        <p id="cover_filename_text" style="font-size: 0.8rem; color: var(--admin-orange); margin-top: 4px; font-weight: 600;"></p>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+      <button type="submit" class="btn btn-primary">
+        {% if action == 'new' %}Add Client &rarr;{% else %}Save Changes &rarr;{% endif %}
+      </button>
+      <a href="{{ url_for('admin_clients_list') }}" class="btn btn-navy">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

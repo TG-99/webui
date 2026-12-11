@@ -660,6 +660,62 @@
       line-height: 1.45;
     }
 
+    .a4-clients-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 3mm;
+      margin-top: 4mm;
+    }
+
+    .a4-client-card {
+      border: 1px solid var(--gray-border);
+      background: #fff;
+      padding: 2.5mm;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .a4-client-logo {
+      max-width: 100%;
+      height: 12mm;
+      object-fit: contain;
+      margin-bottom: 1.5mm;
+      display: block;
+    }
+
+    .a4-client-monogram {
+      width: 11mm;
+      height: 11mm;
+      background: var(--navy-dark);
+      color: var(--orange);
+      font-family: var(--font-heading);
+      font-weight: 800;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1.5mm;
+    }
+
+    .a4-client-name {
+      font-family: var(--font-heading);
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--navy-dark);
+      line-height: 1.15;
+    }
+
+    .a4-client-role {
+      font-size: 0.66rem;
+      color: var(--text-muted);
+      margin-top: 0.6mm;
+    }
+
     /* Projects Table & Detailed Cards */
     .proj-table {
       width: 100%;
@@ -849,6 +905,9 @@
       }
       .overview-grid, .vm-grid, .org-directors, .org-functional, .cidb-grid, .partners-grid, .cover-kpis, .svc-row, .proj-card-top, .proj-scopes {
         grid-template-columns: 1fr;
+      }
+      .a4-clients-grid {
+        grid-template-columns: repeat(2, 1fr);
       }
       .svc-thumb, .proj-cover {
         width: 100%;
@@ -1126,6 +1185,24 @@
           </div>
           {% endfor %}
         </div>
+
+        {% if profile.clients %}
+        <div class="a4-clients-grid">
+          {% for client in profile.clients %}
+          <div class="a4-client-card">
+            {% if client.logo_url %}
+            <img src="{{ client.logo_url }}" alt="{{ client.name }}" class="a4-client-logo" onerror="this.style.display='none';">
+            {% else %}
+            <div class="a4-client-monogram">{{ client.initials }}</div>
+            {% endif %}
+            <div class="a4-client-name">{{ client.name }}</div>
+            {% if client.subtitle %}
+            <div class="a4-client-role">{{ client.subtitle }}</div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
       </section>
 
       <!-- 5. Dynamic Projects Portfolio -->

@@ -1,0 +1,32 @@
+{% if clients %}
+<section class="section-padding bg-light" id="clients">
+  <div class="container">
+    <div class="text-center" style="margin-bottom: 3rem;">
+      <span class="section-tagline">Our Clients</span>
+      <h2 class="section-title">CLIENTS &amp; ORGANIZATIONS WE WORK WITH</h2>
+      <p class="section-subtitle">
+        Trusted by leading property developers, multinational industrial plants, and Tier-1 main contractors across Malaysia.
+      </p>
+    </div>
+
+    <div class="clients-grid">
+      {% for client in clients %}
+      <div class="client-card">
+        <div class="client-logo-wrap">
+          {% if client.logo_url %}
+          <img src="{{ client.logo_url }}" alt="{{ client.name }} Logo" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+          <div class="client-monogram" style="display: none;">{{ client.initials }}</div>
+          {% else %}
+          <div class="client-monogram">{{ client.initials }}</div>
+          {% endif %}
+        </div>
+        <h3 class="client-name">{{ client.name }}</h3>
+        {% if client.subtitle %}
+        <p class="client-role">{{ client.subtitle }}</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}

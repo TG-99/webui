@@ -9,7 +9,8 @@ from models import (
     COMPANY_INFO, PROJECT_SORT, init_db, get_db, next_id, now_str, generate_slug, allowed_file,
     save_imagekit_file, pop_imagekit_file_id, get_mongo_status, get_about_media,
     get_portfolio_value_summary, build_company_profile_data,
-    format_project, format_service, get_project_counts, get_active_services
+    format_project, format_service, format_client, get_project_counts,
+    get_active_services, get_active_clients
 )
 from imagekit_storage import is_imagekit_configured, upload_to_imagekit, delete_from_imagekit
 
@@ -46,6 +47,8 @@ def is_url_in_use(url):
     if db.project_images.find_one({'image_url': url}, {'_id': 1}):
         return True
     if db.services.find_one({'image_url': url}, {'_id': 1}):
+        return True
+    if db.clients.find_one({'logo_url': url}, {'_id': 1}):
         return True
     if db.site_settings.find_one({'$or': [{'about_image': url}, {'operatives_images': url}]}, {'_id': 1}):
         return True
@@ -143,6 +146,23 @@ def extract_service_form(req, current_image=None):
     }
 
 
+def extract_client_form(req):
+    """Validate client fields first, then extract and upload optional company logo."""
+    f = req.form
+    name = f.get('name', '').strip()
+    if not name:
+        return None
+    uploaded_logo = save_upload(req.files.get('cover_image_file'), url_subpath='clients')
+    url_logo = f.get('cover_image_url', '').strip()
+    return {
+        'name': name,
+        'subtitle': f.get('subtitle', '').strip(),
+        'logo_url': uploaded_logo or url_logo,
+        'sort_order': _parse_int(f.get('sort_order'), 0),
+        'is_active': 1 if f.get('is_active', '1') == '1' else 0,
+    }
+
+
 def login_required(f):
     @wraps(f)
     def wrap(*args, **kwargs):
@@ -183,6 +203,7 @@ def home():
     tot, ong, comp = get_project_counts()
     portfolio = get_portfolio_value_summary(projects)
     return render_template('index.html', projects=projects, services=services_list,
+                           clients=get_active_clients(),
                            about_media=get_about_media(),
                            total_projects=tot, ongoing_count=ong, completed_count=comp,
                            portfolio_value=portfolio['short_label'],
@@ -211,6 +232,7 @@ def _parse_profile_export_args(args):
 def about():
     tot, _, comp = get_project_counts()
     return render_template('about.html', about_media=get_about_media(),
+                           clients=get_active_clients(),
                            total_projects=tot, completed_count=comp)
 
 
@@ -282,6 +304,12 @@ def contact():
 def api_services():
     items = get_active_services()
     return jsonify({'success': True, 'count': len(items), 'services': items})
+
+
+@app.route('/api/clients')
+def api_clients():
+    items = get_active_clients()
+    return jsonify({'success': True, 'count': len(items), 'clients': items})
 
 @app.route('/api/projects')
 def api_projects():
@@ -355,6 +383,7 @@ def admin_dashboard():
     tot, ong, comp = get_project_counts()
     svc_tot = db.services.count_documents({})
     svc_act = db.services.count_documents({'is_active': 1})
+    cl_tot = db.clients.count_documents({})
     inq_tot = db.inquiries.count_documents({})
     inq_new = db.inquiries.count_documents({'status': 'New'})
     img_tot = db.project_images.count_documents({})
@@ -362,7 +391,7 @@ def admin_dashboard():
     rec_p = [format_project(p) for p in db.projects.find({}, {'_id': 0}).sort('id', -1).limit(5)]
     rec_i = list(db.inquiries.find({}, {'_id': 0}).sort('id', -1).limit(5))
     return render_template('admin/dashboard.html', total_projects=tot, ongoing_count=ong, completed_count=comp,
-                           total_services=svc_tot, active_services=svc_act,
+                           total_services=svc_tot, active_services=svc_act, total_clients=cl_tot,
                            inquiries_count=inq_tot, unread_inquiries=inq_new, total_images=img_tot,
                            imagekit_configured=is_imagekit_configured(), imagekit_count=ik_tot,
                            mongo_status=get_mongo_status(),
@@ -570,6 +599,87 @@ def admin_service_toggle_active(service_id):
         db.services.update_one({'id': service_id}, {'$set': {'is_active': new_val, 'updated_at': now_str()}})
         flash(f"Service visibility switched to {'Active' if new_val else 'Hidden'}.", 'success')
     return redirect(request.referrer or url_for('admin_services_list'))
+
+# ================= ADMIN CLIENTS CRUD =================
+@app.route('/admin/clients')
+@login_required
+def admin_clients_list():
+    db = get_db()
+    st, q = request.args.get('status', 'all'), request.args.get('q', '').strip()
+    filt = {}
+    if st == 'active':
+        filt['is_active'] = 1
+    elif st == 'hidden':
+        filt['is_active'] = 0
+    if q:
+        rx = {'$regex': re.escape(q), '$options': 'i'}
+        filt['$or'] = [{'name': rx}, {'subtitle': rx}]
+    items = [format_client(c) for c in db.clients.find(filt, {'_id': 0}).sort([('sort_order', 1), ('id', 1)])]
+    return render_template('admin/clients_list.html', clients=items, current_status=st, search_query=q)
+
+@app.route('/admin/clients/new', methods=['GET', 'POST'])
+@login_required
+def admin_client_new():
+    db = get_db()
+    if request.method == 'POST':
+        data = extract_client_form(request)
+        if not data:
+            flash('Please enter the Client Company Name.', 'danger')
+            return render_template('admin/client_form.html', action='new', client=request.form)
+        ts = now_str()
+        data.update({'id': next_id('clients'), 'created_at': ts, 'updated_at': ts})
+        db.clients.insert_one(data)
+        flash(f'Client "{data["name"]}" added.', 'success')
+        return redirect(url_for('admin_clients_list'))
+    top = db.clients.find_one({}, {'sort_order': 1}, sort=[('sort_order', -1)])
+    next_order = (int(top['sort_order']) if top and top.get('sort_order') is not None else 0) + 1
+    return render_template('admin/client_form.html', action='new', client={'sort_order': next_order, 'is_active': 1})
+
+@app.route('/admin/clients/<int:client_id>/edit', methods=['GET', 'POST'])
+@login_required
+def admin_client_edit(client_id):
+    db = get_db()
+    row = db.clients.find_one({'id': client_id}, {'_id': 0})
+    if not row:
+        flash('Client not found.', 'danger')
+        return redirect(url_for('admin_clients_list'))
+    client_obj = format_client(row)
+    if request.method == 'POST':
+        data = extract_client_form(request)
+        if not data:
+            flash('Please enter the Client Company Name.', 'danger')
+            return render_template('admin/client_form.html', action='edit', client=client_obj)
+        old_logo = row.get('logo_url')
+        data['updated_at'] = now_str()
+        db.clients.update_one({'id': client_id}, {'$set': data})
+        if old_logo and data['logo_url'] != old_logo:
+            remove_file(old_logo)
+        flash(f'Client "{data["name"]}" updated.', 'success')
+        return redirect(url_for('admin_clients_list'))
+    return render_template('admin/client_form.html', action='edit', client=client_obj)
+
+@app.route('/admin/clients/<int:client_id>/delete', methods=['POST'])
+@login_required
+def admin_client_delete(client_id):
+    db = get_db()
+    row = db.clients.find_one({'id': client_id}, {'_id': 0})
+    if row:
+        db.clients.delete_one({'id': client_id})
+        if row.get('logo_url'):
+            remove_file(row['logo_url'])
+        flash(f'Client "{row["name"]}" removed.', 'success')
+    return redirect(request.referrer or url_for('admin_clients_list'))
+
+@app.route('/admin/clients/<int:client_id>/toggle-active', methods=['POST'])
+@login_required
+def admin_client_toggle_active(client_id):
+    db = get_db()
+    row = db.clients.find_one({'id': client_id}, {'is_active': 1})
+    if row:
+        new_val = 0 if row['is_active'] else 1
+        db.clients.update_one({'id': client_id}, {'$set': {'is_active': new_val, 'updated_at': now_str()}})
+        flash(f"Client visibility switched to {'Active' if new_val else 'Hidden'}.", 'success')
+    return redirect(request.referrer or url_for('admin_clients_list'))
 
 # ================= ADMIN ABOUT US MEDIA =================
 @app.route('/admin/about-media', methods=['GET', 'POST'])

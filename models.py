@@ -99,6 +99,19 @@ DEFAULT_SERVICES = [
     },
 ]
 
+DEFAULT_CLIENTS = [
+    {'name': 'LSH', 'subtitle': 'Property Developer', 'sort_order': 1},
+    {'name': 'Besteel Engtech Sdn Bhd', 'subtitle': 'Main Contractor', 'sort_order': 2},
+    {'name': 'Exyte Malaysia Sdn Bhd', 'subtitle': 'High-Tech Facility EPCM', 'sort_order': 3},
+    {'name': 'JSNT2 Sdn Bhd', 'subtitle': 'Main Contractor', 'sort_order': 4},
+    {'name': 'Kide International Sdn Bhd', 'subtitle': 'Main Contractor', 'sort_order': 5},
+    {'name': 'ND Paper Malaysia (Selangor) Sdn Bhd', 'subtitle': 'Industrial Client', 'sort_order': 6},
+    {'name': 'China Construction Third Engineering (M) Sdn Bhd', 'subtitle': 'Main Contractor', 'sort_order': 7},
+    {'name': 'Ferrotec Manufacturing Malaysia Sdn Bhd', 'subtitle': 'Industrial Client', 'sort_order': 8},
+    {'name': 'Suzhou Construction Engineering Group (M) Sdn Bhd', 'subtitle': 'Main Contractor', 'sort_order': 9},
+    {'name': 'MaTiC Kuala Lumpur', 'subtitle': 'Venue & Hospitality', 'sort_order': 10},
+]
+
 DEFAULT_ABOUT_MEDIA = {
     '_id': 'about_media',
     'about_image': 'https://ik.imagekit.io/mcel/mcel/projects/gemas_ewt_1_fC7BrL5qdU.jpg',
@@ -161,6 +174,7 @@ def init_db():
     db.services.create_index([('id', ASCENDING)], unique=True)
     db.services.create_index([('slug', ASCENDING)], unique=True)
     db.inquiries.create_index([('id', ASCENDING)], unique=True)
+    db.clients.create_index([('id', ASCENDING)], unique=True)
     db.imagekit_files.create_index([('url', ASCENDING)], unique=True)
 
     if db.users.count_documents({}) == 0:
@@ -186,6 +200,20 @@ def init_db():
                 'image_url': svc['image_url'],
                 'icon_key': svc['icon_key'],
                 'sort_order': svc['sort_order'],
+                'is_active': 1,
+                'created_at': ts,
+                'updated_at': ts,
+            })
+
+    if db.clients.count_documents({}) == 0:
+        ts = now_str()
+        for cl in DEFAULT_CLIENTS:
+            db.clients.insert_one({
+                'id': next_id('clients'),
+                'name': cl['name'],
+                'subtitle': cl['subtitle'],
+                'logo_url': '',
+                'sort_order': cl['sort_order'],
                 'is_active': 1,
                 'created_at': ts,
                 'updated_at': ts,
@@ -374,6 +402,23 @@ def get_active_services():
     return [format_service(s) for s in cursor]
 
 
+def format_client(doc):
+    """Return a clean dict for a client document with computed monogram initials."""
+    if not doc:
+        return None
+    c = dict(doc)
+    c.pop('_id', None)
+    words = [w for w in re.split(r'[\s&/()-]+', c.get('name', '')) if w]
+    c['initials'] = ''.join(w[0].upper() for w in words[:2]) or 'MC'
+    return c
+
+
+def get_active_clients():
+    """Return active clients ordered by sort_order then id."""
+    cursor = get_db().clients.find({'is_active': 1}, {'_id': 0}).sort([('sort_order', 1), ('id', 1)])
+    return [format_client(c) for c in cursor]
+
+
 def build_company_profile_data(status='all', show_values=True, include_gallery=True, include_operatives=True):
     """Assemble full corporate profile data and live MongoDB records for the A4 HTML print view."""
     db = get_db()
@@ -546,6 +591,7 @@ def build_company_profile_data(status='all', show_values=True, include_gallery=T
             'portfolio_exact': portfolio_summary['exact_label'],
         },
         'services': services,
+        'clients': get_active_clients(),
         'projects': projects,
         'about_media': about_media,
         'options': {
