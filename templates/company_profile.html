@@ -1297,8 +1297,8 @@
               </div>
             </div>
 
-            {% if p.description or p.summary %}
-            <p class="proj-desc">{{ p.description or p.summary }}</p>
+            {% if p.description %}
+            <p class="proj-desc">{{ p.description }}</p>
             {% endif %}
 
             {% if p.scope_points %}

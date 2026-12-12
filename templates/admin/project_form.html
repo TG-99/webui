@@ -74,13 +74,7 @@
       </div>
     </div>
 
-    <!-- Row 4: Summary -->
-    <div class="form-group">
-      <label class="form-label" for="summary">Short Summary / Tagline</label>
-      <input type="text" id="summary" name="summary" value="{{ project.summary or '' }}" class="form-control" placeholder="A brief one or two sentence synopsis for cards and previews...">
-    </div>
-
-    <!-- Row 5: Description -->
+    <!-- Row 4: Description -->
     <div class="form-group">
       <label class="form-label" for="description">Detailed Description & Engineering Scope *</label>
       <textarea id="description" name="description" class="form-control" rows="6" placeholder="Comprehensive project narrative describing civil works, structural methodology, machinery deployed, safety standards, and engineering milestones..." required>{{ project.description or '' }}</textarea>

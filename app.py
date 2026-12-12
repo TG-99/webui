@@ -113,7 +113,6 @@ def extract_project_form(req, current_cover=None):
         'description': f.get('description', '').strip(),
         'sort_order': _parse_int(f.get('sort_order'), 0),
     }
-    fields['summary'] = f.get('summary', '').strip() or fields['title']
     fields['scope_points'] = [s.strip().lstrip('-*•').strip() for s in f.get('scope_points', '').splitlines() if s.strip()]
 
     if not all(fields[k] for k in ('title', 'category', 'location', 'client_name', 'description')):
