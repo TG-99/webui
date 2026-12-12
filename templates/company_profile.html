@@ -769,19 +769,34 @@
     .pill-ongoing { background: var(--orange-light); color: var(--orange); border: 1px solid var(--orange); }
     .pill-completed { background: var(--green-light); color: var(--green); border: 1px solid var(--green); }
 
+    .proj-cards-wrap {
+      break-before: page;
+      page-break-before: always;
+    }
+
     .proj-cards {
-      display: flex;
-      flex-direction: column;
-      gap: 4.5mm;
+      display: block;
     }
 
     .proj-card {
+      display: block;
       border: 1px solid var(--gray-border);
       border-top: 3px solid var(--orange);
       padding: 3.8mm;
+      margin-bottom: 5mm;
       background: #fff;
       break-inside: avoid;
       page-break-inside: avoid;
+    }
+
+    .proj-card:nth-child(2n):not(:last-child) {
+      break-after: page;
+      page-break-after: always;
+      margin-bottom: 0;
+    }
+
+    .proj-card:last-child {
+      margin-bottom: 0;
     }
 
     .proj-card.completed { border-top-color: var(--green); }
@@ -1021,7 +1036,7 @@
           </div>
           <div style="color: #fff; margin-bottom: 1.5mm;">{{ profile.company.office_address }}</div>
           <div style="color: #cbd5e1; font-size: 0.78rem;">
-            Tel: {{ profile.company.phone_office }} (Office) &nbsp;|&nbsp; {{ profile.company.phone_mobile }} (Mobile) &nbsp;|&nbsp; Email: {{ profile.company.email_primary }}
+            Tel: {{ profile.company.phone_primary }} (Mobile / WhatsApp) &nbsp;|&nbsp; Email: {{ profile.company.email_primary }}
           </div>
           <div style="color: #94a3b8; font-size: 0.72rem; margin-top: 1.5mm;">
             Generated dynamically from live company portal &bull; {{ profile.options.generated_at }}
@@ -1253,7 +1268,13 @@
           </tbody>
         </table>
 
-        <div class="proj-cards">
+        <div class="proj-cards-wrap">
+          <div class="sec-head" style="margin-bottom: 4mm;">
+            <div class="sec-tag">Project Specifications</div>
+            <h3 class="sec-title" style="font-size: 1.25rem;">Detailed Project Breakdown</h3>
+          </div>
+
+          <div class="proj-cards">
           {% for p in profile.projects %}
           <article class="proj-card {% if p.status != 'Ongoing' %}completed{% endif %}">
             <div class="proj-card-top">
@@ -1298,6 +1319,7 @@
             {% endif %}
           </article>
           {% endfor %}
+          </div>
         </div>
         {% else %}
         <p style="color: var(--text-muted); font-style: italic;">No projects matched the selected filter.</p>
