@@ -208,13 +208,6 @@ def init_db():
             added_at TEXT
         )
     """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS required_channels (
-            chat_id TEXT PRIMARY KEY,
-            title TEXT,
-            added_at TEXT
-        )
-    """)
     conn.commit()
 
     # Multi-SIM Support Table
@@ -282,15 +275,6 @@ def init_db():
         if not c.fetchone():
             c.execute("INSERT INTO bot_settings (key, value) VALUES (?, ?)", (k, v))
     conn.commit()
-
-    # One-time seed of the required channels (admin can add/remove them later in the DB/panel)
-    c.execute("SELECT key FROM bot_settings WHERE key = 'channels_seeded'")
-    if not c.fetchone():
-        for ch_ref, ch_title in [("@terix_bd", "Terix BD"), ("@internetfor_al", "Internet for All")]:
-            c.execute("INSERT OR IGNORE INTO required_channels (chat_id, title, added_at) VALUES (?, ?, ?)",
-                      (ch_ref, ch_title, datetime.now(BST).strftime("%Y-%m-%d %H:%M:%S")))
-        c.execute("INSERT INTO bot_settings (key, value) VALUES ('channels_seeded', '1')")
-        conn.commit()
 
     # Backfill session_status on existing users
     try:
@@ -465,61 +449,6 @@ def get_all_whitelisted():
         rows = [dict(r) for r in c.fetchall()]
         conn.close()
         return rows
-
-# ================= REQUIRED CHANNELS (JOIN GATE) =================
-def get_required_channels():
-    with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT chat_id, title FROM required_channels ORDER BY added_at")
-        rows = [dict(r) for r in c.fetchall()]
-        conn.close()
-    return rows
-
-def check_required_channels(user_id):
-    """Returns (all_joined, [(chat_id, title, joined)]) using live Telegram membership."""
-    channels = get_required_channels()
-    details = []
-    all_joined = True
-    for ch in channels:
-        chat_ref = ch["chat_id"]
-        joined = False
-        try:
-            member = bot.get_chat_member(chat_ref, user_id)
-            joined = member.status in ("member", "administrator", "creator")
-        except Exception:
-            joined = False
-        if not joined:
-            all_joined = False
-        details.append((chat_ref, ch.get("title") or chat_ref, joined))
-    return all_joined, details
-
-def get_channels_gate(user_id):
-    """Returns (text, markup) when a normal user must join the channels, else None."""
-    if is_admin(user_id) or is_whitelisted(user_id):
-        return None
-    channels = get_required_channels()
-    if not channels:
-        return None
-    all_joined, details = check_required_channels(user_id)
-    if all_joined:
-        return None
-    lines = [f"{'✅' if joined else '❌'} {title}" for _, title, joined in details]
-    text = (
-        "📢 <b>Join Our Channels</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "<blockquote>"
-        "To use the bot, join all of our channels, then press "
-        "<b>✅ I Joined - Start Again</b>."
-        "</blockquote>\n\n"
-        + "\n".join(lines)
-    )
-    markup = InlineKeyboardMarkup()
-    for chat_ref, title, joined in details:
-        if not joined and str(chat_ref).startswith("@"):
-            markup.row(InlineKeyboardButton(f"📢 Join {title}", url=f"https://t.me/{str(chat_ref)[1:]}"))
-    markup.row(InlineKeyboardButton("✅ I Joined - Start Again", callback_data="verify_channels", style="success"))
-    return text, markup
 
 def check_user_access(message_or_call):
     """
@@ -3654,10 +3583,6 @@ def cmd_start(message):
         with active_main_menus_lock:
             if active_main_menus.get(user_id) == active_menu:
                 active_main_menus.pop(user_id, None)
-    gate = get_channels_gate(user_id)
-    if gate:
-        bot.send_message(message.chat.id, gate[0], reply_markup=gate[1])
-        return
     save_user(
         user_id,
         state=None,
@@ -3894,40 +3819,12 @@ def handle_callbacks(call):
 
     elif data == "main_menu":
         save_user(user_id, state=None)
-        gate = get_channels_gate(user_id)
-        if gate:
-            try:
-                bot.edit_message_text(gate[0], call.message.chat.id, call.message.message_id, reply_markup=gate[1])
-            except Exception:
-                bot.send_message(call.message.chat.id, gate[0], reply_markup=gate[1])
-            return
         user = get_user(user_id)
         text = build_main_menu_text(user)
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=build_main_menu(user))
         except Exception:
             bot.send_message(call.message.chat.id, text, reply_markup=build_main_menu(user))
-
-    elif data == "verify_channels":
-        channels = get_required_channels()
-        all_joined, details = check_required_channels(user_id)
-        if all_joined or not channels:
-            bot.answer_callback_query(call.id, "✅ Thanks for joining! Opening the bot...")
-            user = get_user(user_id)
-            text = build_main_menu_text(user)
-            try:
-                bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=build_main_menu(user))
-            except Exception:
-                bot.send_message(call.message.chat.id, text, reply_markup=build_main_menu(user))
-        else:
-            missing = [t for _, t, joined in details if not joined]
-            bot.answer_callback_query(call.id, "❌ Join all channels first: " + ", ".join(missing), show_alert=True)
-            gate = get_channels_gate(user_id)
-            if gate:
-                try:
-                    bot.edit_message_text(gate[0], call.message.chat.id, call.message.message_id, reply_markup=gate[1])
-                except Exception:
-                    pass
 
     elif data == "admin_hub":
         if not is_admin(user_id):

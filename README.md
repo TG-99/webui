@@ -8,7 +8,6 @@ automatic daily coin claims, a coin store for data packs, and an admin control h
 ## Features
 
 - **OTP login** with a Ryze number (multi-user, multi-SIM, keeps sessions alive)
-- **Channel join gate** - users must join the required Telegram channels before using the bot
 - **Automatic daily claims** at 12:05 BST (configurable) with a fleet report to the admin
 - **Coin Store** - exchange coins for 100MB / 1GB / 2GB / 5GB data packs
 - **Admin hub** - pause/resume, broadcast, SIM limit, auto-claim time, claim-all, telemetry, DB export
@@ -38,6 +37,5 @@ Docker: `docker build -t terix-ryze-bot . && docker run -e BOT_TOKEN=... terix-r
 
 ## Notes
 
-- Make the bot an **administrator** of the required channels, otherwise membership checks fail.
 - `/start` is the only command; everything else is menu buttons.
 - Use responsibly and only with accounts you own or are authorized to manage.
