@@ -11,7 +11,7 @@ automatic daily coin claims, a coin store for data packs, and an admin control h
 - **Automatic daily claims** at 12:05 BST (configurable) with a fleet report to the admin
 - **Coin Store** - exchange coins for 100MB / 1GB / 2GB / 5GB data packs
 - **Admin hub** - pause/resume, broadcast, SIM limit, auto-claim time, claim-all, telemetry, DB export
-- SQLite storage (WAL) with optional cloud backup via a GitHub Gist
+- **MongoDB** storage (`users`, `sim_accounts`, `bot_settings`, `access_whitelist`, `expired_session_alerts`, `daily_claim_records`)
 
 ## Setup
 
@@ -20,10 +20,11 @@ automatic daily coin claims, a coin store for data packs, and an admin control h
 
 ```bash
 export BOT_TOKEN="123456:ABC..."
-export ADMIN_ID="123456789"          # your Telegram numeric ID
-export GAMIZE_API_KEY="..."          # key for the Gamize rewards API
-export DATA_DIR="./data"             # optional, defaults to ./data
-export PORT="10000"                  # optional, health server port
+export ADMIN_ID="123456789"                                    # your Telegram numeric ID
+export MONGODB_URI="mongodb+srv://user:pass@cluster.mongodb.net"
+export MONGODB_DB="ryze_bot"                                   # optional, defaults to ryze_bot
+export GAMIZE_API_KEY="..."                                    # key for the Gamize rewards API
+export PORT="10000"                                            # optional, health server port
 ```
 
 3. Install and run:
@@ -33,7 +34,7 @@ pip install -r requirements.txt
 python3 bot.py
 ```
 
-Docker: `docker build -t terix-ryze-bot . && docker run -e BOT_TOKEN=... terix-ryze-bot`
+Docker: `docker build -t terix-ryze-bot . && docker run -e BOT_TOKEN=... -e MONGODB_URI=... terix-ryze-bot`
 
 ## Notes
 

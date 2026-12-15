@@ -19,13 +19,37 @@ import time
 import json
 import uuid
 import re
-import sqlite3
 import threading
 from datetime import datetime, timezone, timedelta
 import requests
 from flask import Flask, request
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+from pymongo import MongoClient, ASCENDING, DESCENDING
+try:
+    import certifi
+except ImportError:
+    certifi = None
+
+def _load_dotenv_file():
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except Exception:
+        pass
+
+_load_dotenv_file()
 
 # Bangladesh Standard Time (UTC+6)
 BST = timezone(timedelta(hours=6))
@@ -43,9 +67,8 @@ def is_admin(user_id):
 PORT = int(os.environ.get("PORT", 10000))
 RENDER_EXTERNAL_URL = os.environ.get("RENDER_EXTERNAL_URL", "")
 
-# Cloud Database Store via GitHub Gist (Optional; Fly.io uses persistent /data volume)
-GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
-GIST_ID = os.environ.get("GIST_ID", "").strip()
+MONGODB_URI = os.environ.get("MONGODB_URI", "").strip()
+MONGODB_DB = os.environ.get("MONGODB_DB", "ryze_bot").strip() or "ryze_bot"
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=False)
 app = Flask(__name__)
@@ -102,166 +125,60 @@ def keep_alive_worker():
                 pass
         time.sleep(480)
 
-# ================= DATABASE (MULTI-USER SESSIONS) =================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.environ.get("DATA_DIR", "").strip() or ("/data" if os.path.isdir("/data") else BASE_DIR)
-os.makedirs(DATA_DIR, exist_ok=True)
-DB_FILE = os.path.join(DATA_DIR, "ryze_users.db")
-BACKUP_FILE = os.path.join(DATA_DIR, "users_backup.json")
-
+# ================= DATABASE (MONGODB) =================
 db_lock = threading.RLock()
 
-def checkpoint_db():
-    try:
-        with db_lock:
-            conn = get_db()
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            conn.close()
-    except Exception:
-        pass
+mongo_client = None
+mongo_db = None
+users_col = None
+bot_settings_col = None
+access_whitelist_col = None
+sim_accounts_col = None
+expired_session_alerts_col = None
+daily_claim_records_col = None
 
-def load_backup_users():
-    if os.path.exists(BACKUP_FILE):
-        try:
-            with open(BACKUP_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
 
-def save_backup_user(user_id, u_data):
-    try:
-        with db_lock:
-            data = load_backup_users()
-            data[str(user_id)] = u_data
-            with open(BACKUP_FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+def _create_mongo_client():
+    if not MONGODB_URI:
+        raise RuntimeError("MONGODB_URI environment variable is required.")
+    kwargs = {
+        "serverSelectionTimeoutMS": 15000,
+        "connectTimeoutMS": 15000,
+        "socketTimeoutMS": 20000,
+    }
+    uri_lower = MONGODB_URI.lower()
+    if certifi and ("mongodb+srv://" in uri_lower or "tls=true" in uri_lower or "ssl=true" in uri_lower):
+        kwargs["tlsCAFile"] = certifi.where()
+    return MongoClient(MONGODB_URI, **kwargs)
 
-def init_db():
-    conn = sqlite3.connect(DB_FILE, timeout=15)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-    except Exception:
-        pass
-    c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
-            msisdn TEXT,
-            otp_token TEXT,
-            access_token TEXT,
-            refresh_token TEXT,
-            expires_at INTEGER,
-            device_id TEXT,
-            state TEXT,
-            auto_claim INTEGER DEFAULT 1,
-            last_auto_claim TEXT,
-            claim_times TEXT DEFAULT '00:00,12:00',
-            streak_days INTEGER DEFAULT 0,
-            total_claimed INTEGER DEFAULT 0,
-            last_claim_date TEXT,
-            first_name TEXT,
-            username TEXT,
-            last_claim_coins INTEGER DEFAULT 0,
-            current_coins INTEGER DEFAULT 0,
-            login_date TEXT,
-            session_status TEXT DEFAULT 'logged_out'
-        )
-    """)
-    conn.commit()
-    for col_sql in [
-        "ALTER TABLE users ADD COLUMN auto_claim INTEGER DEFAULT 1",
-        "ALTER TABLE users ADD COLUMN last_auto_claim TEXT",
-        "ALTER TABLE users ADD COLUMN claim_times TEXT DEFAULT '00:00,12:00'",
-        "ALTER TABLE users ADD COLUMN streak_days INTEGER DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN total_claimed INTEGER DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN last_claim_date TEXT",
-        "ALTER TABLE users ADD COLUMN first_name TEXT",
-        "ALTER TABLE users ADD COLUMN username TEXT",
-        "ALTER TABLE users ADD COLUMN last_claim_coins INTEGER DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN current_coins INTEGER DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN login_date TEXT",
-        "ALTER TABLE users ADD COLUMN session_status TEXT DEFAULT 'logged_out'"
-    ]:
-        try:
-            c.execute(col_sql)
-        except Exception:
-            pass
-    conn.commit()
 
-    # Enterprise Admin & Access Control Tables
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS bot_settings (
-            key TEXT PRIMARY KEY,
-            value TEXT
-        )
-    """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS access_whitelist (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            username TEXT,
-            added_by INTEGER,
-            added_at TEXT
-        )
-    """)
-    conn.commit()
+def init_db(client=None, db_name=None):
+    global mongo_client, mongo_db
+    global users_col, bot_settings_col, access_whitelist_col
+    global sim_accounts_col, expired_session_alerts_col, daily_claim_records_col
 
-    # Multi-SIM Support Table
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS sim_accounts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            msisdn TEXT UNIQUE,
-            otp_token TEXT,
-            access_token TEXT,
-            refresh_token TEXT,
-            expires_at INTEGER,
-            device_id TEXT,
-            is_active INTEGER DEFAULT 1,
-            created_at TEXT,
-            current_coins INTEGER DEFAULT 0,
-            total_claimed INTEGER DEFAULT 0,
-            streak_days INTEGER DEFAULT 0,
-            last_claim_date TEXT,
-            last_claim_coins INTEGER DEFAULT 0,
-            last_auto_claim TEXT,
-            session_status TEXT DEFAULT 'active'
-        )
-    """)
-    for col_sql in [
-        "ALTER TABLE sim_accounts ADD COLUMN current_coins INTEGER DEFAULT 0",
-        "ALTER TABLE sim_accounts ADD COLUMN total_claimed INTEGER DEFAULT 0",
-        "ALTER TABLE sim_accounts ADD COLUMN streak_days INTEGER DEFAULT 0",
-        "ALTER TABLE sim_accounts ADD COLUMN last_claim_date TEXT",
-        "ALTER TABLE sim_accounts ADD COLUMN last_claim_coins INTEGER DEFAULT 0",
-        "ALTER TABLE sim_accounts ADD COLUMN last_auto_claim TEXT",
-        "ALTER TABLE sim_accounts ADD COLUMN session_status TEXT DEFAULT 'active'"
-    ]:
-        try:
-            c.execute(col_sql)
-        except Exception:
-            pass
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS expired_session_alerts (
-            user_id INTEGER,
-            msisdn TEXT,
-            PRIMARY KEY (user_id, msisdn)
-        )
-    """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS daily_claim_records (
-            msisdn TEXT PRIMARY KEY,
-            claim_date TEXT NOT NULL,
-            claimed_at TEXT,
-            coins_gained INTEGER DEFAULT 0,
-            last_balance INTEGER DEFAULT 0
-        )
-    """)
-    conn.commit()
+    mongo_client = client if client is not None else _create_mongo_client()
+    if db_name:
+        mongo_db = mongo_client[db_name]
+    else:
+        mongo_db = mongo_client.get_default_database(default=MONGODB_DB)
+
+    users_col = mongo_db["users"]
+    bot_settings_col = mongo_db["bot_settings"]
+    access_whitelist_col = mongo_db["access_whitelist"]
+    sim_accounts_col = mongo_db["sim_accounts"]
+    expired_session_alerts_col = mongo_db["expired_session_alerts"]
+    daily_claim_records_col = mongo_db["daily_claim_records"]
+
+    # Indexes (idempotent)
+    users_col.create_index([("user_id", ASCENDING)], unique=True)
+    bot_settings_col.create_index([("key", ASCENDING)], unique=True)
+    access_whitelist_col.create_index([("user_id", ASCENDING)])
+    access_whitelist_col.create_index([("username", ASCENDING)])
+    sim_accounts_col.create_index([("msisdn", ASCENDING)], unique=True)
+    sim_accounts_col.create_index([("user_id", ASCENDING)])
+    expired_session_alerts_col.create_index([("user_id", ASCENDING), ("msisdn", ASCENDING)], unique=True)
+    daily_claim_records_col.create_index([("msisdn", ASCENDING)], unique=True)
 
     defaults = {
         "bot_access_mode": "public",
@@ -271,132 +188,139 @@ def init_db():
         "pause_custom_message": "⏸️ <b>Ryze Automation Service Paused</b>\n\nThe bot is currently undergoing scheduled maintenance.\nOnly authorized & whitelisted accounts can use the service right now."
     }
     for k, v in defaults.items():
-        c.execute("SELECT key FROM bot_settings WHERE key = ?", (k,))
-        if not c.fetchone():
-            c.execute("INSERT INTO bot_settings (key, value) VALUES (?, ?)", (k, v))
-    conn.commit()
+        bot_settings_col.update_one(
+            {"key": k},
+            {"$setOnInsert": {"key": k, "value": v}},
+            upsert=True
+        )
 
-    # Backfill session_status on existing users
+    # Backfill session_status on existing users and SIM accounts
     try:
-        c.execute("""
-            UPDATE users SET session_status = CASE
-                WHEN access_token IS NOT NULL THEN 'active'
-                WHEN session_status IS NULL OR session_status = '' THEN 'logged_out'
-                ELSE session_status
-            END
-        """)
-        c.execute("""
-            UPDATE sim_accounts SET session_status = CASE
-                WHEN access_token IS NOT NULL AND (session_status IS NULL OR session_status = '') THEN 'active'
-                WHEN access_token IS NULL AND (session_status IS NULL OR session_status = '' OR session_status = 'active') THEN 'logged_out'
-                ELSE session_status
-            END
-        """)
-        conn.commit()
+        users_col.update_many(
+            {"access_token": {"$ne": None}},
+            {"$set": {"session_status": "active"}}
+        )
+        users_col.update_many(
+            {
+                "access_token": None,
+                "$or": [
+                    {"session_status": None},
+                    {"session_status": ""},
+                    {"session_status": {"$exists": False}},
+                ],
+            },
+            {"$set": {"session_status": "logged_out"}}
+        )
+        sim_accounts_col.update_many(
+            {
+                "access_token": {"$ne": None},
+                "$or": [
+                    {"session_status": None},
+                    {"session_status": ""},
+                    {"session_status": {"$exists": False}},
+                ],
+            },
+            {"$set": {"session_status": "active"}}
+        )
+        sim_accounts_col.update_many(
+            {
+                "access_token": None,
+                "$or": [
+                    {"session_status": None},
+                    {"session_status": ""},
+                    {"session_status": "active"},
+                    {"session_status": {"$exists": False}},
+                ],
+            },
+            {"$set": {"session_status": "logged_out"}}
+        )
     except Exception:
         pass
 
     # Migrate any existing users into sim_accounts if not already tracked
     try:
-        c.execute("""
-            SELECT user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                   device_id, login_date, current_coins, total_claimed, streak_days,
-                   last_claim_date, last_claim_coins, last_auto_claim
-            FROM users WHERE msisdn IS NOT NULL AND access_token IS NOT NULL
-        """)
-        for u_row in c.fetchall():
-            (u_uid, u_msisdn, u_otok, u_atok, u_rtok, u_exp, u_dev, u_logd,
-             u_coins, u_tot, u_strk, u_ldate, u_lcoins, u_lauto) = u_row
-            c.execute("SELECT id FROM sim_accounts WHERE msisdn = ?", (u_msisdn,))
-            if not c.fetchone():
-                c.execute("""
-                    INSERT INTO sim_accounts (
-                        user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                        device_id, is_active, created_at, current_coins, total_claimed,
-                        streak_days, last_claim_date, last_claim_coins, last_auto_claim, session_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'active')
-                """, (
-                    u_uid, u_msisdn, u_otok, u_atok, u_rtok, u_exp, u_dev,
-                    u_logd or "Auto-Migrated", u_coins or 0, u_tot or 0,
-                    u_strk or 0, u_ldate, u_lcoins or 0, u_lauto
-                ))
-        conn.commit()
+        for u_doc in users_col.find({"msisdn": {"$ne": None}, "access_token": {"$ne": None}}, {"_id": 0}):
+            u_msisdn = u_doc.get("msisdn")
+            if not sim_accounts_col.find_one({"msisdn": u_msisdn}, {"_id": 1}):
+                sim_accounts_col.insert_one({
+                    "user_id": u_doc["user_id"],
+                    "msisdn": u_msisdn,
+                    "otp_token": u_doc.get("otp_token"),
+                    "access_token": u_doc.get("access_token"),
+                    "refresh_token": u_doc.get("refresh_token"),
+                    "expires_at": u_doc.get("expires_at"),
+                    "device_id": u_doc.get("device_id"),
+                    "is_active": 1,
+                    "created_at": u_doc.get("login_date") or "Auto-Migrated",
+                    "current_coins": u_doc.get("current_coins") or 0,
+                    "total_claimed": u_doc.get("total_claimed") or 0,
+                    "streak_days": u_doc.get("streak_days") or 0,
+                    "last_claim_date": u_doc.get("last_claim_date"),
+                    "last_claim_coins": u_doc.get("last_claim_coins") or 0,
+                    "last_auto_claim": u_doc.get("last_auto_claim"),
+                    "session_status": "active",
+                })
     except Exception:
         pass
-    
-    # Restore from backup JSON if DB is fresh
-    c.execute("SELECT COUNT(*) FROM users")
-    count = c.fetchone()[0]
-    if count == 0:
-        backups = load_backup_users()
-        for uid_str, u in backups.items():
-            try:
-                sess_stat = u.get("session_status") or ("active" if u.get("access_token") else "logged_out")
-                c.execute("""
-                    INSERT OR REPLACE INTO users (
-                        user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                        device_id, state, auto_claim, last_auto_claim, claim_times,
-                        streak_days, total_claimed, last_claim_date,
-                        first_name, username, last_claim_coins, current_coins, login_date, session_status
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    int(u["user_id"]), u.get("msisdn"), u.get("otp_token"), u.get("access_token"),
-                    u.get("refresh_token"), u.get("expires_at"), u.get("device_id"), u.get("state"),
-                    u.get("auto_claim", 1), u.get("last_auto_claim"), u.get("claim_times", "00:00,12:00"),
-                    u.get("streak_days", 0), u.get("total_claimed", 0), u.get("last_claim_date"),
-                    u.get("first_name"), u.get("username"), u.get("last_claim_coins", 0),
-                    u.get("current_coins", 0), u.get("login_date"), sess_stat
-                ))
-            except Exception:
-                pass
-        conn.commit()
-    conn.close()
 
-def get_db():
-    conn = sqlite3.connect(DB_FILE, check_same_thread=False, timeout=15)
-    conn.row_factory = sqlite3.Row
-    return conn
+    print(f"[MongoDB] Connected to database '{mongo_db.name}'")
+
+
+def _active_session_filter():
+    return {
+        "access_token": {"$ne": None},
+        "$or": [
+            {"session_status": "active"},
+            {"session_status": None},
+            {"session_status": {"$exists": False}},
+        ],
+    }
+
+
+def _inactive_session_filter():
+    return {
+        "$or": [
+            {"access_token": None},
+            {"access_token": {"$exists": False}},
+            {"session_status": {"$nin": ["active", None]}},
+        ]
+    }
+
 
 def get_setting(key, default=None):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT value FROM bot_settings WHERE key = ?", (key,))
-        row = c.fetchone()
-        conn.close()
-        return row[0] if row else default
+        doc = bot_settings_col.find_one({"key": key}, {"_id": 0, "value": 1})
+        return doc["value"] if doc and "value" in doc else default
+
 
 def set_setting(key, value):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)", (key, str(value)))
-        conn.commit()
-        conn.close()
-    trigger_cloud_backup_async()
+        bot_settings_col.update_one(
+            {"key": key},
+            {"$set": {"key": key, "value": str(value)}},
+            upsert=True
+        )
+
 
 def is_whitelisted(user_id, username=None):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT user_id, username FROM access_whitelist WHERE user_id = ?", (user_id,))
-        if c.fetchone():
-            conn.close()
+        if access_whitelist_col.find_one({"user_id": user_id}, {"_id": 1}):
             return True
         if username:
             clean_user = username.lower().lstrip("@").strip()
             if clean_user:
-                c.execute("SELECT id, user_id FROM access_whitelist WHERE LOWER(username) = ?", (clean_user,))
-                row = c.fetchone()
-                if row:
-                    if not row[1] or row[1] == 0:
-                        c.execute("UPDATE access_whitelist SET user_id = ? WHERE id = ?", (user_id, row[0]))
-                        conn.commit()
-                    conn.close()
+                doc = access_whitelist_col.find_one(
+                    {"username": {"$regex": f"^{re.escape(clean_user)}$", "$options": "i"}}
+                )
+                if doc:
+                    if not doc.get("user_id") or doc.get("user_id") == 0:
+                        access_whitelist_col.update_one(
+                            {"_id": doc["_id"]},
+                            {"$set": {"user_id": user_id}}
+                        )
                     return True
-        conn.close()
         return False
+
 
 def add_to_whitelist(target, added_by=ADMIN_ID):
     target_str = str(target).strip()
@@ -409,46 +333,44 @@ def add_to_whitelist(target, added_by=ADMIN_ID):
 
     now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M %p BST")
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
         if uid:
-            c.execute("SELECT id FROM access_whitelist WHERE user_id = ?", (uid,))
-            if not c.fetchone():
-                c.execute("INSERT INTO access_whitelist (user_id, username, added_by, added_at) VALUES (?, ?, ?, ?)",
-                          (uid, clean_uname, added_by, now_str))
+            if not access_whitelist_col.find_one({"user_id": uid}, {"_id": 1}):
+                access_whitelist_col.insert_one({
+                    "user_id": uid,
+                    "username": clean_uname,
+                    "added_by": added_by,
+                    "added_at": now_str,
+                })
         elif clean_uname:
-            c.execute("SELECT id FROM access_whitelist WHERE LOWER(username) = ?", (clean_uname,))
-            if not c.fetchone():
-                c.execute("INSERT INTO access_whitelist (user_id, username, added_by, added_at) VALUES (?, ?, ?, ?)",
-                          (0, clean_uname, added_by, now_str))
-        conn.commit()
-        conn.close()
-    trigger_cloud_backup_async()
+            if not access_whitelist_col.find_one(
+                {"username": {"$regex": f"^{re.escape(clean_uname)}$", "$options": "i"}},
+                {"_id": 1}
+            ):
+                access_whitelist_col.insert_one({
+                    "user_id": 0,
+                    "username": clean_uname,
+                    "added_by": added_by,
+                    "added_at": now_str,
+                })
     return True
+
 
 def remove_from_whitelist(target):
     target_str = str(target).strip()
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
         if target_str.isdigit():
-            c.execute("DELETE FROM access_whitelist WHERE user_id = ?", (int(target_str),))
+            access_whitelist_col.delete_many({"user_id": int(target_str)})
         else:
             clean_uname = target_str.lstrip("@").lower()
-            c.execute("DELETE FROM access_whitelist WHERE LOWER(username) = ?", (clean_uname,))
-        conn.commit()
-        conn.close()
-    trigger_cloud_backup_async()
+            access_whitelist_col.delete_many(
+                {"username": {"$regex": f"^{re.escape(clean_uname)}$", "$options": "i"}}
+            )
     return True
+
 
 def get_all_whitelisted():
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT * FROM access_whitelist ORDER BY id ASC")
-        rows = [dict(r) for r in c.fetchall()]
-        conn.close()
-        return rows
+        return list(access_whitelist_col.find({}, {"_id": 0}).sort("_id", ASCENDING))
 
 def check_user_access(message_or_call):
     """
@@ -497,75 +419,57 @@ def check_user_access(message_or_call):
 
     return False
 
-_USER_SELECT_COLS = """
-    user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-    device_id, state, auto_claim, last_auto_claim, claim_times,
-    streak_days, total_claimed, last_claim_date,
-    first_name, username, last_claim_coins, current_coins, login_date, session_status
-"""
-
-def _row_to_user_dict(row, persist_device_id=False):
-    dev_id = row[6]
+def _doc_to_user_dict(doc, persist_device_id=False):
+    dev_id = doc.get("device_id")
     if not dev_id:
         dev_id = str(uuid.uuid4())
-        if persist_device_id:
+        if persist_device_id and users_col is not None:
             try:
                 with db_lock:
-                    conn_fix = get_db()
-                    conn_fix.execute("UPDATE users SET device_id = ? WHERE user_id = ?", (dev_id, row[0]))
-                    conn_fix.commit()
-                    conn_fix.close()
+                    users_col.update_one(
+                        {"user_id": doc["user_id"]},
+                        {"$set": {"device_id": dev_id}}
+                    )
             except Exception:
                 pass
-    access_tok = row[3]
-    sess_status = row[19] if len(row) > 19 and row[19] else ("active" if access_tok else "logged_out")
+    access_tok = doc.get("access_token")
+    sess_status = doc.get("session_status") or ("active" if access_tok else "logged_out")
     return {
-        "user_id": row[0],
-        "msisdn": row[1],
-        "otp_token": row[2],
+        "user_id": doc["user_id"],
+        "msisdn": doc.get("msisdn"),
+        "otp_token": doc.get("otp_token"),
         "access_token": access_tok,
-        "refresh_token": row[4],
-        "expires_at": row[5],
+        "refresh_token": doc.get("refresh_token"),
+        "expires_at": doc.get("expires_at"),
         "device_id": dev_id,
-        "state": row[7],
-        "auto_claim": row[8] if row[8] is not None else 1,
-        "last_auto_claim": row[9],
-        "claim_times": row[10] or "00:00,12:00",
-        "streak_days": row[11] or 0,
-        "total_claimed": row[12] or 0,
-        "last_claim_date": row[13] or "",
-        "first_name": row[14] if len(row) > 14 else None,
-        "username": row[15] if len(row) > 15 else None,
-        "last_claim_coins": (row[16] or 0) if len(row) > 16 else 0,
-        "current_coins": (row[17] or 0) if len(row) > 17 else 0,
-        "login_date": row[18] if len(row) > 18 else None,
+        "state": doc.get("state"),
+        "auto_claim": doc.get("auto_claim") if doc.get("auto_claim") is not None else 1,
+        "last_auto_claim": doc.get("last_auto_claim"),
+        "claim_times": doc.get("claim_times") or "00:00,12:00",
+        "streak_days": doc.get("streak_days") or 0,
+        "total_claimed": doc.get("total_claimed") or 0,
+        "last_claim_date": doc.get("last_claim_date") or "",
+        "first_name": doc.get("first_name"),
+        "username": doc.get("username"),
+        "last_claim_coins": doc.get("last_claim_coins") or 0,
+        "current_coins": doc.get("current_coins") or 0,
+        "login_date": doc.get("login_date"),
         "session_status": sess_status
     }
 
 def get_all_users():
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute(f"SELECT {_USER_SELECT_COLS} FROM users")
-        rows = c.fetchall()
-        conn.close()
-    return [_row_to_user_dict(row) for row in rows]
+        docs = list(users_col.find({}, {"_id": 0}))
+    return [_doc_to_user_dict(doc) for doc in docs]
 
 # ================= MULTI-SIM MANAGEMENT ENGINE =================
 def get_user_sims(user_id, include_logged_out=False):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        if include_logged_out:
-            c.execute("SELECT * FROM sim_accounts WHERE user_id = ? ORDER BY is_active DESC, id ASC", (user_id,))
-        else:
-            c.execute(
-                "SELECT * FROM sim_accounts WHERE user_id = ? AND access_token IS NOT NULL AND COALESCE(session_status, 'active') = 'active' ORDER BY is_active DESC, id ASC",
-                (user_id,)
-            )
-        rows = [dict(r) for r in c.fetchall()]
-        conn.close()
-        return rows
+        query = {"user_id": user_id} if include_logged_out else {"user_id": user_id, **_active_session_filter()}
+        return list(
+            sim_accounts_col.find(query, {"_id": 0})
+            .sort([("is_active", DESCENDING), ("_id", ASCENDING)])
+        )
 
 def get_max_sim_limit():
     try:
@@ -576,154 +480,188 @@ def get_max_sim_limit():
 
 def add_or_update_sim(user_id, msisdn, access_token, refresh_token, expires_at=None, device_id=None, otp_token=None):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
         now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M %p")
-        c.execute("SELECT id, current_coins, total_claimed, streak_days, last_claim_date FROM sim_accounts WHERE msisdn = ?", (msisdn,))
-        row = c.fetchone()
-        if row:
-            c.execute("""
-                UPDATE sim_accounts SET user_id = ?, access_token = ?, refresh_token = ?,
-                expires_at = ?, device_id = COALESCE(?, device_id), otp_token = COALESCE(?, otp_token),
-                is_active = 1, session_status = 'active' WHERE msisdn = ?
-            """, (user_id, access_token, refresh_token, expires_at, device_id, otp_token, msisdn))
+        existing_sim = sim_accounts_col.find_one({"msisdn": msisdn}, {"_id": 1})
+        if existing_sim:
+            sim_set = {
+                "user_id": user_id,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "expires_at": expires_at,
+                "is_active": 1,
+                "session_status": "active",
+            }
+            if device_id is not None:
+                sim_set["device_id"] = device_id
+            if otp_token is not None:
+                sim_set["otp_token"] = otp_token
+            sim_accounts_col.update_one({"msisdn": msisdn}, {"$set": sim_set})
         else:
-            c.execute("""
-                INSERT INTO sim_accounts (
-                    user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                    device_id, is_active, created_at, session_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'active')
-            """, (user_id, msisdn, otp_token, access_token, refresh_token, expires_at, device_id, now_str))
-        c.execute("UPDATE sim_accounts SET is_active = 0 WHERE user_id = ? AND msisdn != ?", (user_id, msisdn))
+            sim_accounts_col.insert_one({
+                "user_id": user_id,
+                "msisdn": msisdn,
+                "otp_token": otp_token,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "expires_at": expires_at,
+                "device_id": device_id,
+                "is_active": 1,
+                "created_at": now_str,
+                "current_coins": 0,
+                "total_claimed": 0,
+                "streak_days": 0,
+                "last_claim_date": None,
+                "last_claim_coins": 0,
+                "last_auto_claim": None,
+                "session_status": "active",
+            })
+        sim_accounts_col.update_many(
+            {"user_id": user_id, "msisdn": {"$ne": msisdn}},
+            {"$set": {"is_active": 0}}
+        )
 
-        # Keep users table synced with currently active SIM
-        c.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
-        if not c.fetchone():
-            c.execute("""
-                INSERT INTO users (user_id, msisdn, access_token, refresh_token, expires_at, device_id, otp_token, session_status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'active')
-            """, (user_id, msisdn, access_token, refresh_token, expires_at, device_id, otp_token))
+        # Keep users collection synced with currently active SIM
+        existing_user = users_col.find_one({"user_id": user_id}, {"_id": 1})
+        if not existing_user:
+            save_user(
+                user_id,
+                msisdn=msisdn,
+                access_token=access_token,
+                refresh_token=refresh_token,
+                expires_at=expires_at,
+                device_id=device_id or str(uuid.uuid4()),
+                otp_token=otp_token,
+                session_status="active",
+            )
         else:
-            c.execute("""
-                UPDATE users SET msisdn = ?, access_token = ?, refresh_token = ?, expires_at = ?,
-                device_id = COALESCE(?, device_id), otp_token = COALESCE(?, otp_token),
-                session_status = 'active' WHERE user_id = ?
-            """, (msisdn, access_token, refresh_token, expires_at, device_id, otp_token, user_id))
-        conn.commit()
-        conn.close()
+            user_set = {
+                "msisdn": msisdn,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "expires_at": expires_at,
+                "session_status": "active",
+            }
+            if device_id is not None:
+                user_set["device_id"] = device_id
+            if otp_token is not None:
+                user_set["otp_token"] = otp_token
+            users_col.update_one({"user_id": user_id}, {"$set": user_set})
     clear_expired_session_alert(user_id, msisdn)
-    trigger_cloud_backup_async()
 
 def update_sim_tokens(user_id, msisdn, access_token, refresh_token, expires_at=None):
     """Persists refreshed tokens for the matching SIM without hijacking another active SIM."""
     if not access_token:
         return
+    set_fields = {
+        "access_token": access_token,
+        "session_status": "active",
+    }
+    if refresh_token is not None:
+        set_fields["refresh_token"] = refresh_token
+    if expires_at is not None:
+        set_fields["expires_at"] = expires_at
+
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
         if msisdn:
-            c.execute("""
-                UPDATE sim_accounts SET access_token = ?, refresh_token = COALESCE(?, refresh_token),
-                expires_at = COALESCE(?, expires_at), session_status = 'active'
-                WHERE user_id = ? AND msisdn = ?
-            """, (access_token, refresh_token, expires_at, user_id, msisdn))
-            c.execute("""
-                UPDATE users SET access_token = ?, refresh_token = COALESCE(?, refresh_token),
-                expires_at = COALESCE(?, expires_at), session_status = 'active'
-                WHERE user_id = ? AND msisdn = ?
-            """, (access_token, refresh_token, expires_at, user_id, msisdn))
+            sim_accounts_col.update_many({"user_id": user_id, "msisdn": msisdn}, {"$set": set_fields})
+            users_col.update_many({"user_id": user_id, "msisdn": msisdn}, {"$set": set_fields})
         else:
-            c.execute("""
-                UPDATE users SET access_token = ?, refresh_token = COALESCE(?, refresh_token),
-                expires_at = COALESCE(?, expires_at), session_status = 'active'
-                WHERE user_id = ?
-            """, (access_token, refresh_token, expires_at, user_id))
-        conn.commit()
-        conn.close()
+            users_col.update_many({"user_id": user_id}, {"$set": set_fields})
     clear_expired_session_alert(user_id, msisdn)
-    trigger_cloud_backup_async()
 
 def switch_active_sim(user_id, msisdn):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute(
-            "SELECT * FROM sim_accounts WHERE user_id = ? AND msisdn = ? AND access_token IS NOT NULL AND COALESCE(session_status, 'active') = 'active'",
-            (user_id, msisdn)
-        )
-        sim = c.fetchone()
+        sim = sim_accounts_col.find_one({"user_id": user_id, "msisdn": msisdn, **_active_session_filter()})
         if not sim:
-            conn.close()
             return False
-        sim = dict(sim)
-        c.execute("UPDATE sim_accounts SET is_active = 0 WHERE user_id = ?", (user_id,))
-        c.execute("UPDATE sim_accounts SET is_active = 1 WHERE user_id = ? AND msisdn = ?", (user_id, msisdn))
-        c.execute("""
-            UPDATE users SET msisdn = ?, access_token = ?, refresh_token = ?, expires_at = ?,
-            device_id = COALESCE(?, device_id), otp_token = ?,
-            current_coins = CASE WHEN ? > 0 THEN ? ELSE current_coins END,
-            session_status = 'active'
-            WHERE user_id = ?
-        """, (
-            sim['msisdn'], sim['access_token'], sim['refresh_token'], sim.get('expires_at'),
-            sim.get('device_id'), sim.get('otp_token'),
-            sim.get('current_coins') or 0, sim.get('current_coins') or 0, user_id
-        ))
-        conn.commit()
-        conn.close()
-    trigger_cloud_backup_async()
+        sim_accounts_col.update_many({"user_id": user_id}, {"$set": {"is_active": 0}})
+        sim_accounts_col.update_one({"_id": sim["_id"]}, {"$set": {"is_active": 1}})
+        user_set = {
+            "msisdn": sim["msisdn"],
+            "access_token": sim["access_token"],
+            "refresh_token": sim.get("refresh_token"),
+            "expires_at": sim.get("expires_at"),
+            "otp_token": sim.get("otp_token"),
+            "session_status": "active",
+        }
+        if sim.get("device_id") is not None:
+            user_set["device_id"] = sim.get("device_id")
+        if (sim.get("current_coins") or 0) > 0:
+            user_set["current_coins"] = sim.get("current_coins")
+        users_col.update_one({"user_id": user_id}, {"$set": user_set})
     return True
 
 def delete_sim_account(user_id, msisdn):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("DELETE FROM sim_accounts WHERE user_id = ? AND msisdn = ?", (user_id, msisdn))
-        c.execute("DELETE FROM expired_session_alerts WHERE user_id = ? AND msisdn = ?", (user_id, str(msisdn or "unknown")))
-        c.execute(
-            "SELECT * FROM sim_accounts WHERE user_id = ? AND access_token IS NOT NULL AND COALESCE(session_status, 'active') = 'active' ORDER BY id ASC LIMIT 1",
-            (user_id,)
+        sim_accounts_col.delete_many({"user_id": user_id, "msisdn": msisdn})
+        expired_session_alerts_col.delete_many({"user_id": user_id, "msisdn": str(msisdn or "unknown")})
+        next_sim = sim_accounts_col.find_one(
+            {"user_id": user_id, **_active_session_filter()},
+            sort=[("_id", ASCENDING)]
         )
-        next_sim = c.fetchone()
         if next_sim:
-            next_sim = dict(next_sim)
-            c.execute("UPDATE sim_accounts SET is_active = 1 WHERE id = ?", (next_sim['id'],))
-            c.execute("""
-                UPDATE users SET msisdn = ?, access_token = ?, refresh_token = ?, expires_at = ?,
-                device_id = COALESCE(?, device_id), otp_token = ?, session_status = 'active'
-                WHERE user_id = ?
-            """, (next_sim['msisdn'], next_sim['access_token'], next_sim['refresh_token'], next_sim.get('expires_at'), next_sim.get('device_id'), next_sim.get('otp_token'), user_id))
+            sim_accounts_col.update_one({"_id": next_sim["_id"]}, {"$set": {"is_active": 1}})
+            user_set = {
+                "msisdn": next_sim["msisdn"],
+                "access_token": next_sim["access_token"],
+                "refresh_token": next_sim.get("refresh_token"),
+                "expires_at": next_sim.get("expires_at"),
+                "otp_token": next_sim.get("otp_token"),
+                "session_status": "active",
+            }
+            if next_sim.get("device_id") is not None:
+                user_set["device_id"] = next_sim.get("device_id")
+            users_col.update_one({"user_id": user_id}, {"$set": user_set})
         else:
-            c.execute("""
-                UPDATE users SET msisdn = NULL, access_token = NULL, refresh_token = NULL,
-                expires_at = NULL, otp_token = NULL, session_status = 'logged_out' WHERE user_id = ?
-            """, (user_id,))
-        conn.commit()
-        conn.close()
-    trigger_cloud_backup_async()
+            users_col.update_one(
+                {"user_id": user_id},
+                {"$set": {
+                    "msisdn": None,
+                    "access_token": None,
+                    "refresh_token": None,
+                    "expires_at": None,
+                    "otp_token": None,
+                    "session_status": "logged_out",
+                }}
+            )
 
 def get_all_active_sim_accounts():
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("""
-            SELECT s.user_id, s.msisdn, s.access_token, s.refresh_token, s.expires_at, s.device_id,
-                   s.otp_token, s.is_active,
-                   COALESCE(NULLIF(s.current_coins, 0), u.current_coins, 0) AS current_coins,
-                   COALESCE(NULLIF(s.total_claimed, 0), u.total_claimed, 0) AS total_claimed,
-                   COALESCE(NULLIF(s.streak_days, 0), u.streak_days, 0) AS streak_days,
-                   COALESCE(s.last_claim_date, u.last_claim_date) AS last_claim_date,
-                   u.username, u.first_name, COALESCE(u.auto_claim, 1) AS auto_claim,
-                   COALESCE(s.session_status, 'active') AS session_status
-            FROM sim_accounts s
-            LEFT JOIN users u ON s.user_id = u.user_id
-            WHERE s.access_token IS NOT NULL
-              AND COALESCE(s.session_status, 'active') = 'active'
-              AND COALESCE(u.auto_claim, 1) != 0
-        """)
-        rows = [dict(r) for r in c.fetchall()]
-        conn.close()
-        return rows
+        sims = list(sim_accounts_col.find(_active_session_filter(), {"_id": 0}))
+        user_ids = list({s.get("user_id") for s in sims if s.get("user_id") is not None})
+        users_map = {
+            u["user_id"]: u
+            for u in users_col.find({"user_id": {"$in": user_ids}}, {"_id": 0})
+        } if user_ids else {}
+
+    rows = []
+    for s in sims:
+        u = users_map.get(s.get("user_id")) or {}
+        auto_claim = u.get("auto_claim") if u.get("auto_claim") is not None else 1
+        if auto_claim == 0:
+            continue
+        s_coins = s.get("current_coins")
+        s_total = s.get("total_claimed")
+        s_streak = s.get("streak_days")
+        rows.append({
+            "user_id": s.get("user_id"),
+            "msisdn": s.get("msisdn"),
+            "access_token": s.get("access_token"),
+            "refresh_token": s.get("refresh_token"),
+            "expires_at": s.get("expires_at"),
+            "device_id": s.get("device_id"),
+            "otp_token": s.get("otp_token"),
+            "is_active": s.get("is_active"),
+            "current_coins": s_coins if s_coins else (u.get("current_coins") or 0),
+            "total_claimed": s_total if s_total else (u.get("total_claimed") or 0),
+            "streak_days": s_streak if s_streak else (u.get("streak_days") or 0),
+            "last_claim_date": s.get("last_claim_date") if s.get("last_claim_date") is not None else u.get("last_claim_date"),
+            "username": u.get("username"),
+            "first_name": u.get("first_name"),
+            "auto_claim": auto_claim,
+            "session_status": s.get("session_status") or "active",
+        })
+    return rows
 
 def get_claimable_accounts():
     """Returns all connected SIM accounts eligible for claiming, plus legacy active users."""
@@ -732,11 +670,10 @@ def get_claimable_accounts():
     seen_msisdns = {s.get("msisdn") for s in sims if s.get("msisdn")}
 
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT user_id, msisdn, session_status FROM sim_accounts")
-        known_sims = {(r[0], r[1]): r[2] for r in c.fetchall()}
-        conn.close()
+        known_sims = {
+            (doc.get("user_id"), doc.get("msisdn")): doc.get("session_status")
+            for doc in sim_accounts_col.find({}, {"_id": 0, "user_id": 1, "msisdn": 1, "session_status": 1})
+        }
 
     for u in get_all_logged_in_users():
         key = (u.get("user_id"), u.get("msisdn"))
@@ -754,39 +691,44 @@ def get_logged_out_accounts():
     items = []
     seen = set()
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("""
-            SELECT s.user_id, s.msisdn, s.session_status, u.username, u.first_name,
-                   COALESCE(NULLIF(s.current_coins, 0), u.current_coins, 0) AS current_coins
-            FROM sim_accounts s
-            LEFT JOIN users u ON s.user_id = u.user_id
-            WHERE s.access_token IS NULL OR COALESCE(s.session_status, 'active') != 'active'
-        """)
-        for r in c.fetchall():
-            d = dict(r)
+        inactive_sims = list(sim_accounts_col.find(_inactive_session_filter(), {"_id": 0}))
+        sim_user_ids = {s.get("user_id") for s in inactive_sims if s.get("user_id") is not None}
+        users_map = {
+            u["user_id"]: u
+            for u in users_col.find({"user_id": {"$in": list(sim_user_ids)}}, {"_id": 0})
+        } if sim_user_ids else {}
+
+        for s in inactive_sims:
+            u = users_map.get(s.get("user_id")) or {}
+            s_coins = s.get("current_coins")
+            d = {
+                "user_id": s.get("user_id"),
+                "msisdn": s.get("msisdn"),
+                "session_status": s.get("session_status"),
+                "username": u.get("username"),
+                "first_name": u.get("first_name"),
+                "current_coins": s_coins if s_coins else (u.get("current_coins") or 0),
+            }
             key = (d.get("user_id"), d.get("msisdn"))
             if d.get("msisdn") and key not in seen:
                 seen.add(key)
                 items.append(d)
 
-        c.execute("""
-            SELECT user_id, msisdn, session_status, username, first_name, current_coins
-            FROM users
-            WHERE access_token IS NULL
-        """)
-        for r in c.fetchall():
-            d = dict(r)
+        all_sim_uids = set(sim_accounts_col.distinct("user_id"))
+        for u in users_col.find({"access_token": None}, {"_id": 0}):
+            d = {
+                "user_id": u.get("user_id"),
+                "msisdn": u.get("msisdn"),
+                "session_status": u.get("session_status"),
+                "username": u.get("username"),
+                "first_name": u.get("first_name"),
+                "current_coins": u.get("current_coins"),
+            }
             key = (d.get("user_id"), d.get("msisdn"))
-            # Avoid duplicating users who already have an active or listed SIM
-            if key in seen:
-                continue
-            c.execute("SELECT 1 FROM sim_accounts WHERE user_id = ?", (d["user_id"],))
-            if c.fetchone():
+            if key in seen or d.get("user_id") in all_sim_uids:
                 continue
             seen.add(key)
             items.append(d)
-        conn.close()
     return items
 
 def compute_fleet_totals(users=None):
@@ -796,20 +738,17 @@ def compute_fleet_totals(users=None):
     total_harvested = sum((u.get("total_claimed") or 0) for u in users)
 
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("""
-            SELECT s.user_id, s.msisdn, s.current_coins
-            FROM sim_accounts s
-            WHERE s.access_token IS NOT NULL AND COALESCE(s.session_status, 'active') = 'active'
-        """)
-        active_sim_rows = c.fetchall()
-        conn.close()
+        active_sims = list(
+            sim_accounts_col.find(
+                _active_session_filter(),
+                {"_id": 0, "user_id": 1, "msisdn": 1, "current_coins": 1}
+            )
+        )
 
     user_active_sim_map = {}
     fleet_coins = 0
-    for uid, msisdn, s_coins in active_sim_rows:
-        user_active_sim_map.setdefault(uid, []).append(s_coins or 0)
+    for s in active_sims:
+        user_active_sim_map.setdefault(s.get("user_id"), []).append(s.get("current_coins") or 0)
 
     for u in users:
         uid = u.get("user_id")
@@ -829,23 +768,19 @@ def mark_expired_session_alert(user_id, msisdn):
     """Records session expiration alert; returns True only on the first alert before re-login."""
     key_msisdn = str(msisdn or "unknown")
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("INSERT OR IGNORE INTO expired_session_alerts (user_id, msisdn) VALUES (?, ?)", (user_id, key_msisdn))
-        first_alert = (c.rowcount == 1)
-        conn.commit()
-        conn.close()
-    return first_alert
+        res = expired_session_alerts_col.update_one(
+            {"user_id": user_id, "msisdn": key_msisdn},
+            {"$setOnInsert": {"user_id": user_id, "msisdn": key_msisdn}},
+            upsert=True
+        )
+        return res.upserted_id is not None
 
 def clear_expired_session_alert(user_id, msisdn=None):
     with db_lock:
-        conn = get_db()
         if msisdn:
-            conn.execute("DELETE FROM expired_session_alerts WHERE user_id = ? AND msisdn = ?", (user_id, str(msisdn)))
+            expired_session_alerts_col.delete_many({"user_id": user_id, "msisdn": str(msisdn)})
         else:
-            conn.execute("DELETE FROM expired_session_alerts WHERE user_id = ?", (user_id,))
-        conn.commit()
-        conn.close()
+            expired_session_alerts_col.delete_many({"user_id": user_id})
 
 def invalidate_expired_session(user, notify_user=True, notify_admin=True):
     """
@@ -860,50 +795,50 @@ def invalidate_expired_session(user, notify_user=True, notify_admin=True):
         return False
 
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        if msisdn:
-            c.execute("""
-                UPDATE sim_accounts SET access_token = NULL, refresh_token = NULL,
-                expires_at = NULL, otp_token = NULL, is_active = 0, session_status = 'expired'
-                WHERE user_id = ? AND msisdn = ?
-            """, (user_id, msisdn))
-        else:
-            c.execute("""
-                UPDATE sim_accounts SET access_token = NULL, refresh_token = NULL,
-                expires_at = NULL, otp_token = NULL, is_active = 0, session_status = 'expired'
-                WHERE user_id = ?
-            """, (user_id,))
-
-        c.execute(
-            "SELECT * FROM sim_accounts WHERE user_id = ? AND access_token IS NOT NULL AND COALESCE(session_status, 'active') = 'active' ORDER BY id ASC LIMIT 1",
-            (user_id,)
+        sim_filter = {"user_id": user_id, "msisdn": msisdn} if msisdn else {"user_id": user_id}
+        sim_accounts_col.update_many(
+            sim_filter,
+            {"$set": {
+                "access_token": None,
+                "refresh_token": None,
+                "expires_at": None,
+                "otp_token": None,
+                "is_active": 0,
+                "session_status": "expired",
+            }}
         )
-        next_sim = c.fetchone()
+
+        next_sim = sim_accounts_col.find_one(
+            {"user_id": user_id, **_active_session_filter()},
+            sort=[("_id", ASCENDING)]
+        )
         if next_sim:
-            next_sim = dict(next_sim)
-            c.execute("UPDATE sim_accounts SET is_active = 1 WHERE id = ?", (next_sim["id"],))
-            c.execute("""
-                UPDATE users SET msisdn = ?, access_token = ?, refresh_token = ?, expires_at = ?,
-                device_id = COALESCE(?, device_id), otp_token = ?, session_status = 'active'
-                WHERE user_id = ?
-            """, (next_sim["msisdn"], next_sim["access_token"], next_sim["refresh_token"],
-                  next_sim.get("expires_at"), next_sim.get("device_id"), next_sim.get("otp_token"), user_id))
+            sim_accounts_col.update_one({"_id": next_sim["_id"]}, {"$set": {"is_active": 1}})
+            user_set = {
+                "msisdn": next_sim["msisdn"],
+                "access_token": next_sim["access_token"],
+                "refresh_token": next_sim.get("refresh_token"),
+                "expires_at": next_sim.get("expires_at"),
+                "otp_token": next_sim.get("otp_token"),
+                "session_status": "active",
+            }
+            if next_sim.get("device_id") is not None:
+                user_set["device_id"] = next_sim.get("device_id")
+            users_col.update_one({"user_id": user_id}, {"$set": user_set})
         else:
-            c.execute("""
-                UPDATE users SET access_token = NULL, refresh_token = NULL,
-                expires_at = NULL, otp_token = NULL, state = NULL, session_status = 'expired'
-                WHERE user_id = ?
-            """, (user_id,))
-        conn.commit()
-        conn.close()
+            users_col.update_one(
+                {"user_id": user_id},
+                {"$set": {
+                    "access_token": None,
+                    "refresh_token": None,
+                    "expires_at": None,
+                    "otp_token": None,
+                    "state": None,
+                    "session_status": "expired",
+                }}
+            )
 
-    # Keep backup JSON aligned with cleared tokens
     fresh_u = get_user(user_id)
-    if fresh_u:
-        save_backup_user(user_id, fresh_u)
-    trigger_cloud_backup_async()
-
     first_alert = mark_expired_session_alert(user_id, msisdn)
     if first_alert:
         if notify_user:
@@ -925,327 +860,66 @@ def sync_sim_and_user_coins(user_id, msisdn, coins):
     except Exception:
         return
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
         if msisdn:
-            c.execute("UPDATE sim_accounts SET current_coins = ? WHERE user_id = ? AND msisdn = ?", (coins_val, user_id, msisdn))
-            c.execute("UPDATE users SET current_coins = ? WHERE user_id = ? AND (msisdn = ? OR msisdn IS NULL)", (coins_val, user_id, msisdn))
+            sim_accounts_col.update_many(
+                {"user_id": user_id, "msisdn": msisdn},
+                {"$set": {"current_coins": coins_val}}
+            )
+            users_col.update_many(
+                {"user_id": user_id, "$or": [{"msisdn": msisdn}, {"msisdn": None}]},
+                {"$set": {"current_coins": coins_val}}
+            )
         else:
-            c.execute("UPDATE users SET current_coins = ? WHERE user_id = ?", (coins_val, user_id))
-        conn.commit()
-        conn.close()
-    fresh_u = get_user(user_id)
-    if fresh_u:
-        save_backup_user(user_id, fresh_u)
-    trigger_cloud_backup_async()
+            users_col.update_many({"user_id": user_id}, {"$set": {"current_coins": coins_val}})
 
-# ================= 100% PERSISTENT CLOUD DATABASE SYNC =================
-# Solves Render's ephemeral container wipes. Syncs to GitHub Gist API permanently.
-
-cloud_push_state_lock = threading.Lock()
-cloud_push_running = False
-cloud_push_pending = False
-
-def cloud_pull_database():
-    """Pulls latest JSON snapshot from GitHub Gist and restores SQLite database."""
-    if not GITHUB_TOKEN or not GIST_ID:
-        print(f"[Storage] Using persistent local database at {DB_FILE}")
-        return
-
-    print("[CloudDB] Syncing database from remote Cloud Gist...")
-    headers = {
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
-        "Accept": "application/vnd.github+json"
-    }
-    url = f"https://api.github.com/gists/{GIST_ID}"
-    try:
-        r = requests.get(url, headers=headers, timeout=12)
-        if r.status_code == 200:
-            gist_data = r.json()
-            files = gist_data.get("files", {})
-            file_obj = files.get("ryze_cloud_db.json") or (list(files.values())[0] if files else None)
-            if file_obj and "content" in file_obj:
-                raw_content = file_obj["content"]
-                data = json.loads(raw_content)
-                _restore_data_into_db(data)
-                try:
-                    with open(BACKUP_FILE, "w", encoding="utf-8") as f:
-                        f.write(raw_content)
-                except Exception:
-                    pass
-                print(f"[CloudDB] ✅ Successfully restored from Cloud Gist! ({len(data.get('users', {}))} users)")
-                return
-        print(f"[CloudDB] Warning: Cloud pull returned HTTP {r.status_code}.")
-    except Exception as e:
-        print(f"[CloudDB] Cloud pull network error: {e}.")
-
-def _restore_data_into_db(data):
-    if not isinstance(data, dict):
-        return
+def export_db_snapshot():
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-
-        # Restore users
-        users_map = data.get("users", {})
-        for uid_str, u in users_map.items():
-            uid = int(u.get("user_id") or uid_str)
-            sess_stat = u.get("session_status") or ("active" if u.get("access_token") else "logged_out")
-            c.execute("SELECT user_id FROM users WHERE user_id = ?", (uid,))
-            if not c.fetchone():
-                c.execute("""
-                    INSERT INTO users (
-                        user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                        device_id, state, auto_claim, last_auto_claim, claim_times,
-                        streak_days, total_claimed, last_claim_date,
-                        first_name, username, last_claim_coins, current_coins, login_date, session_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    uid, u.get("msisdn"), u.get("otp_token"), u.get("access_token"),
-                    u.get("refresh_token"), u.get("expires_at"), u.get("device_id"), u.get("state"),
-                    u.get("auto_claim", 1), u.get("last_auto_claim"), u.get("claim_times", "00:00,12:00"),
-                    u.get("streak_days", 0), u.get("total_claimed", 0), u.get("last_claim_date"),
-                    u.get("first_name"), u.get("username"), u.get("last_claim_coins", 0),
-                    u.get("current_coins", 0), u.get("login_date"), sess_stat
-                ))
-            else:
-                if sess_stat in ("expired", "logged_out") and not u.get("access_token"):
-                    c.execute("""
-                        UPDATE users SET
-                            msisdn = COALESCE(?, msisdn),
-                            access_token = NULL,
-                            refresh_token = NULL,
-                            expires_at = NULL,
-                            device_id = COALESCE(?, device_id),
-                            auto_claim = COALESCE(?, auto_claim),
-                            total_claimed = MAX(total_claimed, ?),
-                            current_coins = CASE WHEN ? > 0 THEN ? ELSE current_coins END,
-                            session_status = ?
-                        WHERE user_id = ?
-                    """, (
-                        u.get("msisdn"), u.get("device_id"), u.get("auto_claim", 1),
-                        u.get("total_claimed", 0), u.get("current_coins", 0), u.get("current_coins", 0),
-                        sess_stat, uid
-                    ))
-                else:
-                    c.execute("""
-                        UPDATE users SET
-                            msisdn = COALESCE(?, msisdn),
-                            access_token = COALESCE(?, access_token),
-                            refresh_token = COALESCE(?, refresh_token),
-                            expires_at = COALESCE(?, expires_at),
-                            device_id = COALESCE(?, device_id),
-                            auto_claim = COALESCE(?, auto_claim),
-                            total_claimed = MAX(total_claimed, ?),
-                            current_coins = CASE WHEN ? > 0 THEN ? ELSE current_coins END,
-                            session_status = ?
-                        WHERE user_id = ?
-                    """, (
-                        u.get("msisdn"), u.get("access_token"), u.get("refresh_token"),
-                        u.get("expires_at"), u.get("device_id"), u.get("auto_claim", 1),
-                        u.get("total_claimed", 0), u.get("current_coins", 0), u.get("current_coins", 0),
-                        sess_stat, uid
-                    ))
-
-        # Restore multi-sim accounts
-        sims_list = data.get("sim_accounts", [])
-        for s in sims_list:
-            s_stat = s.get("session_status") or ("active" if s.get("access_token") else "logged_out")
-            c.execute("SELECT id FROM sim_accounts WHERE msisdn = ?", (s["msisdn"],))
-            if not c.fetchone():
-                c.execute("""
-                    INSERT INTO sim_accounts (
-                        user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                        device_id, is_active, created_at, current_coins, total_claimed,
-                        streak_days, last_claim_date, last_claim_coins, last_auto_claim, session_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    s["user_id"], s["msisdn"], s.get("otp_token"), s.get("access_token"),
-                    s.get("refresh_token"), s.get("expires_at"), s.get("device_id"),
-                    s.get("is_active", 1), s.get("created_at"), s.get("current_coins", 0),
-                    s.get("total_claimed", 0), s.get("streak_days", 0), s.get("last_claim_date"),
-                    s.get("last_claim_coins", 0), s.get("last_auto_claim"), s_stat
-                ))
-            else:
-                c.execute("""
-                    UPDATE sim_accounts SET
-                        access_token = ?,
-                        refresh_token = ?,
-                        expires_at = ?,
-                        device_id = COALESCE(?, device_id),
-                        is_active = ?,
-                        current_coins = CASE WHEN ? > 0 THEN ? ELSE current_coins END,
-                        total_claimed = MAX(COALESCE(total_claimed, 0), ?),
-                        streak_days = MAX(COALESCE(streak_days, 0), ?),
-                        last_claim_date = COALESCE(?, last_claim_date),
-                        session_status = ?
-                    WHERE msisdn = ?
-                """, (
-                    s.get("access_token"), s.get("refresh_token"), s.get("expires_at"),
-                    s.get("device_id"), s.get("is_active", 1),
-                    s.get("current_coins", 0), s.get("current_coins", 0),
-                    s.get("total_claimed", 0), s.get("streak_days", 0),
-                    s.get("last_claim_date"), s_stat, s["msisdn"]
-                ))
-
-        # Ensure any active user from cloud has a matching sim_accounts record
-        c.execute("""
-            SELECT user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                   device_id, login_date, current_coins, total_claimed, streak_days,
-                   last_claim_date, last_claim_coins, last_auto_claim
-            FROM users WHERE msisdn IS NOT NULL AND access_token IS NOT NULL
-        """)
-        for u_row in c.fetchall():
-            (u_uid, u_msisdn, u_otok, u_atok, u_rtok, u_exp, u_dev, u_logd,
-             u_coins, u_tot, u_strk, u_ldate, u_lcoins, u_lauto) = u_row
-            c.execute("SELECT id FROM sim_accounts WHERE msisdn = ?", (u_msisdn,))
-            if not c.fetchone():
-                c.execute("""
-                    INSERT INTO sim_accounts (
-                        user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                        device_id, is_active, created_at, current_coins, total_claimed,
-                        streak_days, last_claim_date, last_claim_coins, last_auto_claim, session_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'active')
-                """, (
-                    u_uid, u_msisdn, u_otok, u_atok, u_rtok, u_exp, u_dev,
-                    u_logd or "Auto-Migrated", u_coins or 0, u_tot or 0,
-                    u_strk or 0, u_ldate, u_lcoins or 0, u_lauto
-                ))
-
-        # Restore settings
-        settings_map = data.get("bot_settings", {})
-        for k, v in settings_map.items():
-            c.execute("INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)", (k, str(v)))
-
-        # Restore whitelist
-        wl_list = data.get("access_whitelist", [])
-        for w in wl_list:
-            w_uid = w.get("user_id")
-            w_uname = w.get("username")
-            if w_uid:
-                c.execute("SELECT id FROM access_whitelist WHERE user_id = ?", (w_uid,))
-                if not c.fetchone():
-                    c.execute("INSERT INTO access_whitelist (user_id, username, added_by, added_at) VALUES (?, ?, ?, ?)",
-                              (w_uid, w_uname, w.get("added_by", ADMIN_ID), w.get("added_at")))
-            elif w_uname:
-                c.execute("SELECT id FROM access_whitelist WHERE LOWER(username) = ?", (w_uname.lower(),))
-                if not c.fetchone():
-                    c.execute("INSERT INTO access_whitelist (user_id, username, added_by, added_at) VALUES (?, ?, ?, ?)",
-                              (0, w_uname.lower(), w.get("added_by", ADMIN_ID), w.get("added_at")))
-
-        conn.commit()
-        conn.close()
-
-def _do_cloud_push_once():
-    with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT * FROM users")
-        all_users = [dict(r) for r in c.fetchall()]
-        c.execute("SELECT * FROM sim_accounts")
-        all_sims = [dict(r) for r in c.fetchall()]
-        c.execute("SELECT * FROM bot_settings")
-        all_settings = {r[0]: r[1] for r in c.fetchall()}
-        c.execute("SELECT * FROM access_whitelist")
-        all_whitelist = [dict(r) for r in c.fetchall()]
-        conn.close()
-
-    payload_data = {
-        "version": "2.2.0",
-        "updated_at": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
-        "users": {str(u["user_id"]): u for u in all_users},
+        all_users = list(users_col.find({}, {"_id": 0}))
+        all_sims = list(sim_accounts_col.find({}, {"_id": 0}))
+        all_settings = {
+            doc["key"]: doc.get("value")
+            for doc in bot_settings_col.find({}, {"_id": 0, "key": 1, "value": 1})
+            if "key" in doc
+        }
+        all_whitelist = list(access_whitelist_col.find({}, {"_id": 0}).sort("_id", ASCENDING))
+    return {
+        "version": "2.3.0",
+        "database": mongo_db.name if mongo_db is not None else MONGODB_DB,
+        "exported_at": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
+        "users": {str(u["user_id"]): u for u in all_users if "user_id" in u},
         "sim_accounts": all_sims,
         "bot_settings": all_settings,
-        "access_whitelist": all_whitelist
+        "access_whitelist": all_whitelist,
     }
-    json_str = json.dumps(payload_data, indent=2, ensure_ascii=False)
 
+def send_db_export(chat_id):
+    snapshot_bytes = json.dumps(export_db_snapshot(), indent=2, ensure_ascii=False, default=str).encode("utf-8")
+    bio = io.BytesIO(snapshot_bytes)
+    bio.name = "ryze_mongodb_export.json"
+    bot.send_document(chat_id, bio, caption="ryze_mongodb_export.json")
+
+def close_db():
+    global mongo_client
     try:
-        with open(BACKUP_FILE, "w", encoding="utf-8") as f:
-            f.write(json_str)
+        if mongo_client is not None:
+            mongo_client.close()
     except Exception:
         pass
 
-    headers = {
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
-        "Accept": "application/vnd.github+json"
-    }
-    body = {
-        "description": "Ryze Telegram Bot Cloud Database Store (Persistent)",
-        "files": {
-            "ryze_cloud_db.json": {
-                "content": json_str
-            }
-        }
-    }
-    url = f"https://api.github.com/gists/{GIST_ID}"
-    r = requests.patch(url, json=body, headers=headers, timeout=12)
-    if r.status_code == 200:
-        print("[CloudDB] ✅ Successfully pushed database to GitHub Gist.")
-    else:
-        print(f"[CloudDB] Warning: GitHub Gist push returned HTTP {r.status_code}.")
-
-def cloud_push_database_worker():
-    """Exports SQLite DB to Cloud Gist in background thread, coalescing concurrent writes."""
-    global cloud_push_running, cloud_push_pending
-    if not GITHUB_TOKEN or not GIST_ID:
-        return
-    with cloud_push_state_lock:
-        cloud_push_pending = True
-        if cloud_push_running:
-            return
-        cloud_push_running = True
-
-    try:
-        while True:
-            with cloud_push_state_lock:
-                if not cloud_push_pending:
-                    cloud_push_running = False
-                    return
-                cloud_push_pending = False
-            try:
-                _do_cloud_push_once()
-            except Exception as e:
-                print("[CloudDB] Cloud push failed:", e)
-    except Exception as e:
-        with cloud_push_state_lock:
-            cloud_push_running = False
-        print("[CloudDB] Cloud push worker error:", e)
-
-def trigger_cloud_backup_async():
-    """Fire-and-forget background push to Cloud Gist."""
-    if not GITHUB_TOKEN or not GIST_ID:
-        return
-    threading.Thread(target=cloud_push_database_worker, daemon=True).start()
-
-init_db()
-cloud_pull_database()
+if MONGODB_URI:
+    init_db()
 
 def get_user(user_id):
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute(f"SELECT {_USER_SELECT_COLS} FROM users WHERE user_id = ?", (user_id,))
-        row = c.fetchone()
-        conn.close()
-    if row:
-        return _row_to_user_dict(row, persist_device_id=True)
+        doc = users_col.find_one({"user_id": user_id}, {"_id": 0})
+    if doc:
+        return _doc_to_user_dict(doc, persist_device_id=True)
     return None
 
 def get_all_logged_in_users():
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute(f"""
-            SELECT {_USER_SELECT_COLS}
-            FROM users
-            WHERE access_token IS NOT NULL
-              AND COALESCE(session_status, 'active') = 'active'
-              AND COALESCE(auto_claim, 1) != 0
-        """)
-        rows = c.fetchall()
-        conn.close()
-    return [_row_to_user_dict(row) for row in rows]
+        docs = list(users_col.find({**_active_session_filter(), "auto_claim": {"$ne": 0}}, {"_id": 0}))
+    return [_doc_to_user_dict(doc) for doc in docs]
 
 def save_user(user_id, **kwargs):
     with db_lock:
@@ -1280,27 +954,7 @@ def save_user(user_id, **kwargs):
             elif not u.get("session_status"):
                 u["session_status"] = "active" if u.get("access_token") else "logged_out"
 
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("""
-            INSERT OR REPLACE INTO users (
-                user_id, msisdn, otp_token, access_token, refresh_token, expires_at,
-                device_id, state, auto_claim, last_auto_claim, claim_times,
-                streak_days, total_claimed, last_claim_date,
-                first_name, username, last_claim_coins, current_coins, login_date, session_status
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            u["user_id"], u["msisdn"], u["otp_token"], u["access_token"], u["refresh_token"], u["expires_at"],
-            u["device_id"], u["state"], u.get("auto_claim", 1), u.get("last_auto_claim"), u.get("claim_times", "00:00,12:00"),
-            u.get("streak_days", 0), u.get("total_claimed", 0), u.get("last_claim_date"),
-            u.get("first_name"), u.get("username"), u.get("last_claim_coins", 0), u.get("current_coins", 0),
-            u.get("login_date"), u.get("session_status", "logged_out")
-        ))
-        conn.commit()
-        conn.close()
-        save_backup_user(user_id, u)
-    trigger_cloud_backup_async()
+        users_col.update_one({"user_id": user_id}, {"$set": u}, upsert=True)
 
 def update_user_streak(user_id, coins_gained, msisdn=None, current_coins=None, last_auto_claim=None):
     with db_lock:
@@ -1340,39 +994,34 @@ def update_user_streak(user_id, coins_gained, msisdn=None, current_coins=None, l
         save_user(user_id, **save_kwargs)
 
         if target_msisdn:
-            conn = get_db()
-            c = conn.cursor()
-            c.execute(
-                "SELECT streak_days, last_claim_date, total_claimed FROM sim_accounts WHERE user_id = ? AND msisdn = ?",
-                (user_id, target_msisdn)
+            s_doc = sim_accounts_col.find_one(
+                {"user_id": user_id, "msisdn": target_msisdn},
+                {"_id": 0, "streak_days": 1, "last_claim_date": 1, "total_claimed": 1}
             )
-            s_row = c.fetchone()
-            if s_row:
-                s_streak = s_row[0] or 0
-                s_last = s_row[1]
+            if s_doc:
+                s_streak = s_doc.get("streak_days") or 0
+                s_last = s_doc.get("last_claim_date")
                 if s_last == today_str:
                     s_new_streak = max(s_streak, 1)
                 elif s_last == (datetime.now(BST) - timedelta(days=1)).strftime("%Y-%m-%d"):
                     s_new_streak = s_streak + 1
                 else:
                     s_new_streak = 1
-                s_new_total = (s_row[2] or 0) + gained_val
-                c.execute("""
-                    UPDATE sim_accounts SET
-                        streak_days = ?,
-                        last_claim_date = ?,
-                        total_claimed = ?,
-                        last_claim_coins = ?,
-                        current_coins = COALESCE(?, current_coins),
-                        last_auto_claim = COALESCE(?, last_auto_claim)
-                    WHERE user_id = ? AND msisdn = ?
-                """, (
-                    s_new_streak, today_str, s_new_total, gained_val,
-                    int(current_coins) if current_coins is not None else None,
-                    last_auto_claim, user_id, target_msisdn
-                ))
-                conn.commit()
-            conn.close()
+                s_new_total = (s_doc.get("total_claimed") or 0) + gained_val
+                sim_set = {
+                    "streak_days": s_new_streak,
+                    "last_claim_date": today_str,
+                    "total_claimed": s_new_total,
+                    "last_claim_coins": gained_val,
+                }
+                if current_coins is not None:
+                    sim_set["current_coins"] = int(current_coins)
+                if last_auto_claim is not None:
+                    sim_set["last_auto_claim"] = last_auto_claim
+                sim_accounts_col.update_one(
+                    {"user_id": user_id, "msisdn": target_msisdn},
+                    {"$set": sim_set}
+                )
         if target_msisdn:
             bal_val = int(current_coins) if current_coins is not None else int(u.get("current_coins") or 0)
             mark_msisdn_claimed_today(target_msisdn, coins_gained=gained_val, last_balance=bal_val)
@@ -1385,22 +1034,18 @@ def get_daily_claim_record(msisdn):
         return None
     today_str = datetime.now(BST).strftime("%Y-%m-%d")
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute(
-            "SELECT msisdn, claim_date, claimed_at, coins_gained, last_balance FROM daily_claim_records WHERE msisdn = ? AND claim_date = ?",
-            (norm, today_str)
+        doc = daily_claim_records_col.find_one(
+            {"msisdn": norm, "claim_date": today_str},
+            {"_id": 0}
         )
-        row = c.fetchone()
-        conn.close()
-    if not row:
+    if not doc:
         return None
     return {
-        "msisdn": row[0],
-        "claim_date": row[1],
-        "claimed_at": row[2],
-        "coins_gained": row[3] or 0,
-        "last_balance": row[4] or 0,
+        "msisdn": doc.get("msisdn"),
+        "claim_date": doc.get("claim_date"),
+        "claimed_at": doc.get("claimed_at"),
+        "coins_gained": doc.get("coins_gained") or 0,
+        "last_balance": doc.get("last_balance") or 0,
     }
 
 def mark_msisdn_claimed_today(msisdn, coins_gained=0, last_balance=0):
@@ -1411,24 +1056,25 @@ def mark_msisdn_claimed_today(msisdn, coins_gained=0, last_balance=0):
     now_bst = datetime.now(BST)
     today_str = now_bst.strftime("%Y-%m-%d")
     claimed_at = now_bst.strftime("%I:%M %p, %d %b %Y BST")
+    gained_int = int(coins_gained or 0)
+    bal_int = int(last_balance or 0)
     with db_lock:
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("""
-            INSERT INTO daily_claim_records (msisdn, claim_date, claimed_at, coins_gained, last_balance)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(msisdn) DO UPDATE SET
-                claim_date = excluded.claim_date,
-                claimed_at = excluded.claimed_at,
-                coins_gained = CASE
-                    WHEN daily_claim_records.claim_date = excluded.claim_date
-                    THEN daily_claim_records.coins_gained + excluded.coins_gained
-                    ELSE excluded.coins_gained
-                END,
-                last_balance = excluded.last_balance
-        """, (norm, today_str, claimed_at, int(coins_gained or 0), int(last_balance or 0)))
-        conn.commit()
-        conn.close()
+        existing = daily_claim_records_col.find_one({"msisdn": norm}, {"_id": 0, "claim_date": 1, "coins_gained": 1})
+        if existing and existing.get("claim_date") == today_str:
+            total_today = int(existing.get("coins_gained") or 0) + gained_int
+        else:
+            total_today = gained_int
+        daily_claim_records_col.update_one(
+            {"msisdn": norm},
+            {"$set": {
+                "msisdn": norm,
+                "claim_date": today_str,
+                "claimed_at": claimed_at,
+                "coins_gained": total_today,
+                "last_balance": bal_int,
+            }},
+            upsert=True
+        )
 
 def _build_already_claimed_reply(user, record):
     streak_days = (user or {}).get("streak_days") or 0
@@ -1612,7 +1258,7 @@ def render_admin_dashboard(chat_id, message_id=None):
         f"⚙️ <b>Automation Pipeline:</b>\n"
         f"• Daily Schedule: <code>{auto_time} BST (Daily)</code>\n"
         f"• Target Protocols: <code>150K Jackpot Wheel & Streaks</code>\n"
-        f"• Cloud Persistence: <code>Remote GitHub Gist (100% Safe)</code>\n\n"
+        f"• Cloud Persistence: <code>MongoDB ({MONGODB_DB})</code>\n\n"
         f"📝 <b>Live Pause Notice Preview:</b>\n"
         f"<blockquote><i>\"{pause_preview}\"</i></blockquote>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -2712,42 +2358,33 @@ def debug_info():
     provided = bearer or request.args.get("token", "").strip()
     if not is_local and (not debug_token or provided != debug_token):
         return json.dumps({"error": "Forbidden"}), 403, {"Content-Type": "application/json"}
-    conn = sqlite3.connect(DB_FILE, timeout=15)
-    c = conn.cursor()
-    c.execute("SELECT user_id, msisdn, otp_token, access_token, refresh_token, expires_at, device_id, state, auto_claim, last_auto_claim, claim_times FROM users")
-    rows = c.fetchall()
-    conn.close()
+    fields = (
+        "user_id", "msisdn", "otp_token", "access_token", "refresh_token",
+        "expires_at", "device_id", "state", "auto_claim", "last_auto_claim", "claim_times"
+    )
+    with db_lock:
+        docs = list(users_col.find({}, {"_id": 0, **{f: 1 for f in fields}}))
     res = {}
-    for row in rows:
-        u = {
-            "user_id": row[0],
-            "msisdn": row[1],
-            "otp_token": row[2],
-            "access_token": row[3],
-            "refresh_token": row[4],
-            "expires_at": row[5],
-            "device_id": row[6],
-            "state": row[7],
-            "auto_claim": row[8],
-            "last_auto_claim": row[9],
-            "claim_times": row[10]
-        }
-        uid = str(u["user_id"])
-        res[uid] = u
-    return json.dumps(res, indent=2), 200, {"Content-Type": "application/json"}
+    for doc in docs:
+        u = {f: doc.get(f) for f in fields}
+        res[str(u["user_id"])] = u
+    return json.dumps(res, indent=2, default=str), 200, {"Content-Type": "application/json"}
 
 # ================= UI & MENUS =================
 def handle_user_logout(user_id):
-    """Completely logs out the user across both users and sim_accounts tables and disables auto-claim."""
+    """Completely logs out the user across both users and sim_accounts collections and disables auto-claim."""
     with db_lock:
-        conn = get_db()
-        conn.execute("""
-            UPDATE sim_accounts SET access_token = NULL, refresh_token = NULL,
-            expires_at = NULL, otp_token = NULL, is_active = 0, session_status = 'logged_out'
-            WHERE user_id = ?
-        """, (user_id,))
-        conn.commit()
-        conn.close()
+        sim_accounts_col.update_many(
+            {"user_id": user_id},
+            {"$set": {
+                "access_token": None,
+                "refresh_token": None,
+                "expires_at": None,
+                "otp_token": None,
+                "is_active": 0,
+                "session_status": "logged_out",
+            }}
+        )
     clear_expired_session_alert(user_id)
     save_user(
         user_id,
@@ -3768,11 +3405,9 @@ def cmd_claimall(message):
 def cmd_backup(message):
     if not is_admin(message.from_user.id):
         return
-    checkpoint_db()
-    trigger_cloud_backup_async()
     users = get_all_logged_in_users()
     total_users = len(get_all_users())
-    storage_line = f"☁️ <b>Gist ID:</b> <code>{GIST_ID}</code>\n" if GIST_ID else f"💾 <b>Persistent Volume:</b> <code>{DATA_DIR}</code>\n"
+    storage_line = f"☁️ <b>Database:</b> <code>MongoDB ({MONGODB_DB})</code>\n"
     status_text = (
         "📦 <b>Database & Storage Backup</b>\n\n"
         "<blockquote>"
@@ -3783,12 +3418,7 @@ def cmd_backup(message):
         f"</blockquote>"
     )
     bot.send_message(message.chat.id, status_text)
-    if os.path.exists(BACKUP_FILE):
-        with open(BACKUP_FILE, "rb") as f:
-            bot.send_document(message.chat.id, f, caption="users_backup.json")
-    if os.path.exists(DB_FILE):
-        with open(DB_FILE, "rb") as f:
-            bot.send_document(message.chat.id, f, caption="ryze_users.db")
+    send_db_export(message.chat.id)
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
@@ -4646,14 +4276,8 @@ def handle_callbacks(call):
         if not is_admin(user_id):
             bot.answer_callback_query(call.id, "Unauthorized", show_alert=True)
             return
-        bot.answer_callback_query(call.id, "Exporting database files...")
-        checkpoint_db()
-        if os.path.exists(BACKUP_FILE):
-            with open(BACKUP_FILE, "rb") as f:
-                bot.send_document(call.message.chat.id, f, caption="users_backup.json")
-        if os.path.exists(DB_FILE):
-            with open(DB_FILE, "rb") as f:
-                bot.send_document(call.message.chat.id, f, caption="ryze_users.db")
+        bot.answer_callback_query(call.id, "Exporting MongoDB snapshot...")
+        send_db_export(call.message.chat.id)
 
 # ================= MESSAGE INPUT HANDLER (STATE MACHINE) =================
 @bot.message_handler(func=lambda msg: True, content_types=["text"])
@@ -4976,7 +4600,9 @@ def handle_text_inputs(message):
 # ================= RUN SERVER & BOT =================
 if __name__ == "__main__":
     import signal
-    print(f"[*] Starting Ryze Telegram Bot & Flask server on port {PORT} (data: {DATA_DIR})...")
+    if mongo_db is None:
+        init_db()
+    print(f"[*] Starting Ryze Telegram Bot & Flask server on port {PORT} (MongoDB: {mongo_db.name})...")
     
     # 1. Start Flask web server in background thread
     t_flask = threading.Thread(target=run_flask, daemon=True)
@@ -5024,7 +4650,7 @@ if __name__ == "__main__":
                 bot.stop_polling()
             except Exception:
                 pass
-            checkpoint_db()
+            close_db()
 
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
@@ -5041,4 +4667,4 @@ if __name__ == "__main__":
                 break
             print(f"[!] Polling error: {e}. Restarting in 5s...")
             time.sleep(5)
-    checkpoint_db()
+    close_db()
