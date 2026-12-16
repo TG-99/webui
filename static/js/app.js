@@ -9,6 +9,8 @@ let appStats = {};
 let currentFilter = 'all';
 let editMode = false;
 let pollingInterval = null;
+let reorderSeq = 0;
+let reorderChain = Promise.resolve();
 
 // Cached DOM references (populated on DOMContentLoaded)
 const DOM = {};
@@ -656,24 +658,46 @@ async function moveTarget(id, direction) {
   appTargets[globalIndexA] = appTargets[globalIndexB];
   appTargets[globalIndexB] = temp;
 
+  // Keep in-memory order fields synchronized with the new position index
+  appTargets.forEach((target, idx) => {
+    target.order = idx + 1;
+  });
+
+  // If the edit modal is currently open for any target, keep its Position Index synced
+  if (DOM.targetOrder && editMode && DOM.editId && DOM.editId.value) {
+    const editedTarget = appTargets.find(t => t.id === DOM.editId.value);
+    if (editedTarget) {
+      DOM.targetOrder.value = editedTarget.order;
+    }
+  }
+
   // Instantly update the DOM grid for real-time smoothness
   renderTargetsGrid();
 
-  try {
-    const orderedIds = appTargets.map(t => t.id);
-    const response = await fetch('/api/targets/reorder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ordered_ids: orderedIds })
-    });
-    if (!response.ok) throw new Error('Network response not ok');
-    const data = await response.json();
-    showToast('Application order updated successfully.', 'success');
-  } catch (err) {
-    console.error('Reorder error:', err);
-    showToast('Failed to sync new order with server.', 'error');
-    loadDashboardData();
-  }
+  const orderedIds = appTargets.map(t => t.id);
+  const currentSeq = ++reorderSeq;
+
+  reorderChain = reorderChain.then(async () => {
+    try {
+      const response = await fetch('/api/targets/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ordered_ids: orderedIds })
+      });
+      if (!response.ok) throw new Error('Network response not ok');
+      await response.json();
+      if (currentSeq === reorderSeq) {
+        showToast('Application order updated successfully.', 'success');
+      }
+    } catch (err) {
+      console.error('Reorder error:', err);
+      if (currentSeq === reorderSeq) {
+        showToast('Failed to sync new order with server.', 'error');
+        loadDashboardData();
+      }
+    }
+  });
+  return reorderChain;
 }
 window.moveTarget = moveTarget;
 
@@ -848,7 +872,7 @@ function cleanURLDisplay(url) {
     editingDocumentId: null,  // String id of the document being edited
 
     // Predefined URL config
-    predefinedUri: 'mongodb://localhost:27017'
+    predefinedAvailable: true
   };
 
   // --- DOM ELEMENTS ---
@@ -860,6 +884,8 @@ function cleanURLDisplay(url) {
     // Connection Form
     connectForm: document.getElementById('connect-form'),
     connectionProfile: document.getElementById('connection-profile'),
+    predefinedHelpText: document.getElementById('predefined-help-text'),
+    connectionUriGroup: document.getElementById('connection-uri-group'),
     connectionUri: document.getElementById('connection-uri'),
     btnClearUri: document.getElementById('btn-clear-uri'),
     btnConnect: document.getElementById('btn-connect'),
@@ -990,30 +1016,11 @@ function cleanURLDisplay(url) {
       });
     }
 
-    // Initialize with readOnly state (since Local Profile is selected by default)
-    if (el.connectionUri) {
-      el.connectionUri.readOnly = true;
-      el.connectionUri.classList.add('locked');
-    }
-
-    // Connection Profile Dropdown Selector
+    // Initialize connection profile UI state
     if (el.connectionProfile) {
+      applyConnectionProfileMode(el.connectionProfile.value);
       el.connectionProfile.addEventListener('change', (e) => {
-        const mode = e.target.value;
-        if (mode === 'local') {
-          el.connectionUri.value = 'mongodb://localhost:27017';
-          el.connectionUri.readOnly = true;
-          el.connectionUri.classList.add('locked');
-        } else if (mode === 'predefined') {
-          el.connectionUri.value = state.predefinedUri;
-          el.connectionUri.readOnly = true;
-          el.connectionUri.classList.add('locked');
-        } else {
-          el.connectionUri.value = '';
-          el.connectionUri.readOnly = false;
-          el.connectionUri.classList.remove('locked');
-          el.connectionUri.focus();
-        }
+        applyConnectionProfileMode(e.target.value);
       });
     }
 
@@ -1138,13 +1145,42 @@ function cleanURLDisplay(url) {
   }
 
   // --- CONNECTION FLOWS ---
+  function applyConnectionProfileMode(mode) {
+    if (!el.connectionUri) return;
+
+    if (mode === 'predefined') {
+      if (el.connectionUriGroup) el.connectionUriGroup.classList.add('hidden');
+      if (el.predefinedHelpText) el.predefinedHelpText.classList.remove('hidden');
+      el.connectionUri.value = '';
+      el.connectionUri.readOnly = true;
+      el.connectionUri.required = false;
+      el.connectionUri.classList.add('locked');
+      if (el.btnClearUri) el.btnClearUri.classList.add('hidden');
+    } else {
+      if (el.connectionUriGroup) el.connectionUriGroup.classList.remove('hidden');
+      if (el.predefinedHelpText) el.predefinedHelpText.classList.add('hidden');
+      el.connectionUri.value = '';
+      el.connectionUri.readOnly = false;
+      el.connectionUri.required = true;
+      el.connectionUri.classList.remove('locked');
+      if (el.btnClearUri) el.btnClearUri.classList.remove('hidden');
+      el.connectionUri.focus();
+    }
+  }
+
   async function fetchConfig() {
     try {
       const config = await apiGet('/api/config');
-      state.predefinedUri = config.predefined_uri || 'mongodb://localhost:27017';
-      // If the select is predefined, make sure it gets updated
-      if (el.connectionProfile && el.connectionProfile.value === 'predefined') {
-        el.connectionUri.value = state.predefinedUri;
+      state.predefinedAvailable = Boolean(config.predefined_available);
+      if (el.connectionProfile) {
+        const predefinedOption = el.connectionProfile.querySelector('option[value="predefined"]');
+        if (predefinedOption) {
+          predefinedOption.disabled = !state.predefinedAvailable;
+        }
+        if (!state.predefinedAvailable && el.connectionProfile.value === 'predefined') {
+          el.connectionProfile.value = 'custom';
+          applyConnectionProfileMode('custom');
+        }
       }
     } catch (error) {
       console.error('Failed to load server config:', error);
@@ -1166,7 +1202,9 @@ function cleanURLDisplay(url) {
         showScreen(el.dashboardScreen);
 
         // Update UI texts
-        el.activeHostText.textContent = cleanUriForDisplay(state.uri);
+        el.activeHostText.textContent = status.profile === 'predefined'
+          ? 'Predefined MongoDB URL'
+          : cleanUriForDisplay(state.uri);
         showToast('Connected', 'Resumed active connection.', 'success');
       } else {
         showScreen(el.connectionScreen);
@@ -1178,22 +1216,25 @@ function cleanURLDisplay(url) {
 
   async function handleConnect(e) {
     e.preventDefault();
+    const profile = el.connectionProfile ? el.connectionProfile.value : 'custom';
     const uri = el.connectionUri.value.trim();
 
-    if (!uri) return;
+    if (profile !== 'predefined' && !uri) return;
 
     setButtonLoading(el.btnConnect, true, 'Connecting...');
 
     try {
-      const data = await apiPost('/api/connect', { uri });
+      const payload = profile === 'predefined' ? { profile } : { profile, uri };
+      const data = await apiPost('/api/connect', payload);
+      const displayUri = data.display_uri || (profile === 'predefined' ? 'Predefined MongoDB URL' : cleanUriForDisplay(uri));
       state.connected = true;
-      state.uri = uri;
+      state.uri = displayUri;
       state.databases = data.databases;
 
       populateDatabasesDropdown();
       showScreen(el.dashboardScreen);
 
-      el.activeHostText.textContent = cleanUriForDisplay(uri);
+      el.activeHostText.textContent = displayUri;
       showToast('Success', 'Successfully connected to database!', 'success');
     } catch (error) {
       showToast('Connection Failed', error.message, 'error');
@@ -1920,14 +1961,17 @@ function cleanURLDisplay(url) {
   }
 
   function cleanUriForDisplay(uri) {
+    if (!uri) return '';
+    if (uri === 'Predefined MongoDB URL') return uri;
     try {
       const parsed = new URL(uri);
       // Strip username/password for safety display
+      if (parsed.username) parsed.username = '****';
       if (parsed.password) parsed.password = '****';
       return parsed.href;
     } catch (e) {
       // If standard URL parsing fails, mask credentials regex
-      return uri.replace(/\/\/([^:]+):([^@]+)@/, '//xxxx:xxxx@');
+      return uri.replace(/\/\/([^:@/]+)(?::([^@/]*))?@/, '//****:****@');
     }
   }
 

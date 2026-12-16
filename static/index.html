@@ -189,19 +189,18 @@
                                 <label for="connection-profile">Connection Profile</label>
                                 <div class="custom-select-wrapper">
                                     <select id="connection-profile">
-                                        <option value="local" selected>Local MongoDB (Default)</option>
-                                        <option value="predefined">Predefined MongoDB URL</option>
+                                        <option value="predefined" selected>Predefined MongoDB URL</option>
                                         <option value="custom">Custom Connection URI...</option>
                                     </select>
                                 </div>
+                                <small id="predefined-help-text" class="help-text">Uses server-configured MongoDB connection (URL hidden for security).</small>
                             </div>
 
-                            <div class="form-group">
+                            <div class="form-group hidden" id="connection-uri-group">
                                 <label for="connection-uri">MongoDB Connection URI</label>
                                 <div class="input-wrapper">
-                                    <input type="text" id="connection-uri" placeholder="mongodb://localhost:27017"
-                                        value="mongodb://localhost:27017" required>
-                                    <button type="button" id="btn-clear-uri" class="btn-icon-input" title="Clear">
+                                    <input type="text" id="connection-uri" placeholder="mongodb://localhost:27017">
+                                    <button type="button" id="btn-clear-uri" class="btn-icon-input hidden" title="Clear">
                                         <i class="fa-solid fa-xmark"></i>
                                     </button>
                                 </div>
@@ -244,7 +243,7 @@
                                 <span class="pulse-dot"></span>
                                 <span class="status-text">Connected</span>
                             </div>
-                            <div id="active-host-text" class="active-host-text">mongodb://localhost:27017</div>
+                            <div id="active-host-text" class="active-host-text">-</div>
                             <button id="btn-disconnect" class="btn btn-outline btn-sm btn-block">
                                 <i class="fa-solid fa-power-off"></i> Disconnect
                             </button>

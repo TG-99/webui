@@ -6,8 +6,10 @@ import time
 import logging
 import json
 import gc
+import re
 from contextlib import asynccontextmanager
 from typing import Dict, Any, Optional, List
+from urllib.parse import urlsplit, urlunsplit
 from dotenv import load_dotenv
 
 # Ensure local directory is in python search path
@@ -128,10 +130,29 @@ def init_db():
     except Exception as e:
         logger.error(f"Error initializing MongoDB database: {e}")
 
+def _reindex_targets(prioritized_id: Optional[str] = None, desired_order: Optional[int] = None):
+    """Normalize target order fields to contiguous 1..N values, optionally placing one target at desired_order."""
+    targets = list(db.targets.find().sort([("order", 1), ("created_at", DESCENDING)]))
+    if prioritized_id is not None and desired_order is not None:
+        target_doc = next((t for t in targets if str(t["_id"]) == prioritized_id), None)
+        if target_doc is not None:
+            remaining = [t for t in targets if str(t["_id"]) != prioritized_id]
+            insert_idx = max(0, min(desired_order - 1, len(remaining)))
+            remaining.insert(insert_idx, target_doc)
+            targets = remaining
+    for index, doc in enumerate(targets):
+        new_order = index + 1
+        if doc.get("order") != new_order:
+            db.targets.update_one(
+                {"_id": doc["_id"]},
+                {"$set": {"order": new_order}}
+            )
+
 def add_target(name: str, url: str, interval: int = 10, order: Optional[int] = None) -> str:
     """Adds a new Keep-Alive target to targets collection."""
     dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
     created_at = datetime.datetime.now(dhaka_tz).isoformat()
+    desired_order = order
     if order is None:
         try:
             highest = db.targets.find_one(sort=[("order", DESCENDING)])
@@ -151,7 +172,9 @@ def add_target(name: str, url: str, interval: int = 10, order: Optional[int] = N
         "order": order
     }
     result = db.targets.insert_one(new_target)
-    return str(result.inserted_id)
+    target_id = str(result.inserted_id)
+    _reindex_targets(prioritized_id=target_id if desired_order is not None else None, desired_order=desired_order)
+    return target_id
 
 def get_all_targets():
     """Retrieves all Keep-Alive targets sorted by order."""
@@ -184,12 +207,12 @@ def update_target_details(target_id: str, name: str, url: str, interval: int, or
             "url": url.strip(),
             "interval": interval
         }
-        if order is not None:
-            update_fields["order"] = order
         db.targets.update_one(
             {"_id": ObjectId(target_id)},
             {"$set": update_fields}
         )
+        if order is not None:
+            _reindex_targets(prioritized_id=target_id, desired_order=order)
     except Exception as e:
         logger.error(f"Error updating target details: {e}")
         raise e
@@ -201,6 +224,7 @@ def delete_target(target_id: str):
         db.targets.delete_one({"_id": obj_id})
         # Delete matching logs
         db.ping_logs.delete_many({"target_id": target_id})
+        _reindex_targets()
     except Exception as e:
         logger.error(f"Error deleting target: {e}")
 
@@ -727,6 +751,33 @@ def api_get_system_stats():
 
 active_client = None
 active_uri = None
+active_profile = None
+
+
+def _mask_mongo_uri(uri: Optional[str]) -> str:
+    """Mask username and password in a MongoDB URI before returning it to clients."""
+    if not uri:
+        return ""
+    try:
+        parsed = urlsplit(uri)
+        if parsed.username is not None or parsed.password is not None:
+            host_part = parsed.hostname or ""
+            if ":" in host_part:
+                host_part = f"[{host_part}]"
+            if parsed.port:
+                host_part = f"{host_part}:{parsed.port}"
+            netloc = f"****:****@{host_part}" if parsed.password is not None else f"****@{host_part}"
+            return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+        return uri
+    except Exception:
+        return re.sub(r"://([^:@/]+)(?::([^@/]*))?@", "://****:****@", uri)
+
+
+def _sanitize_error_message(msg: str) -> str:
+    """Ensure server-configured predefined URI or embedded credentials are not leaked in error details."""
+    if PREDEFINED_URI and PREDEFINED_URI in msg:
+        msg = msg.replace(PREDEFINED_URI, "<predefined-uri>")
+    return re.sub(r"://([^:@/\s]+)(?::([^@/\s]*))?@", "://****:****@", msg)
 
 def db_serialize_doc(doc):
     if doc is None:
@@ -787,7 +838,8 @@ def db_get_client():
 
 # Models for Request Bodies
 class ConnectRequest(BaseModel):
-    uri: str
+    uri: Optional[str] = None
+    profile: Optional[str] = None
 
 class CreateCollectionRequest(BaseModel):
     db_name: str
@@ -826,8 +878,19 @@ class DeleteDocumentRequest(BaseModel):
 
 @app.post("/api/connect")
 def connect_db(req: ConnectRequest):
-    global active_client, active_uri
+    global active_client, active_uri, active_profile
     try:
+        if req.profile == "predefined":
+            if not PREDEFINED_URI:
+                raise HTTPException(status_code=400, detail="Predefined MongoDB URL is not configured on the server.")
+            target_uri = PREDEFINED_URI
+            target_profile = "predefined"
+        else:
+            target_uri = (req.uri or "").strip()
+            if not target_uri:
+                raise HTTPException(status_code=400, detail="MongoDB connection URI is required.")
+            target_profile = req.profile or "custom"
+
         # Close previously active client if open to avoid socket/thread leaks
         if active_client is not None:
             try:
@@ -838,7 +901,7 @@ def connect_db(req: ConnectRequest):
 
         # Create client with bounded connection pool and timeouts
         new_client = MongoClient(
-            req.uri,
+            target_uri,
             serverSelectionTimeoutMS=5000,
             connectTimeoutMS=5000,
             socketTimeoutMS=10000,
@@ -851,15 +914,21 @@ def connect_db(req: ConnectRequest):
         
         # Save successfully connected client
         active_client = new_client
-        active_uri = req.uri
+        active_uri = target_uri
+        active_profile = target_profile
         
         # Get initial list of databases
         dbs = new_client.list_database_names()
+        display_uri = "Predefined MongoDB URL" if target_profile == "predefined" else _mask_mongo_uri(target_uri)
         return {
             "status": "success",
             "message": "Successfully connected to MongoDB!",
-            "databases": dbs
+            "databases": dbs,
+            "profile": target_profile,
+            "display_uri": display_uri
         }
+    except HTTPException:
+        raise
     except Exception as e:
         if active_client is not None:
             try:
@@ -868,27 +937,36 @@ def connect_db(req: ConnectRequest):
                 pass
         active_client = None
         active_uri = None
-        raise HTTPException(status_code=400, detail=f"Connection failed: {str(e)}")
+        active_profile = None
+        raise HTTPException(status_code=400, detail=f"Connection failed: {_sanitize_error_message(str(e))}")
 
 @app.post("/api/disconnect")
 def disconnect_db():
-    global active_client, active_uri
+    global active_client, active_uri, active_profile
     if active_client:
         active_client.close()
     active_client = None
     active_uri = None
+    active_profile = None
     return {"status": "success", "message": "Disconnected from database."}
 
 @app.get("/api/connection-status")
 def connection_status():
-    global active_client, active_uri
+    global active_client, active_uri, active_profile
     if active_client:
         try:
             active_client.admin.command('ping')
-            return {"connected": True, "uri": active_uri}
+            is_predefined = active_profile == "predefined" or (PREDEFINED_URI and active_uri == PREDEFINED_URI)
+            display_uri = "Predefined MongoDB URL" if is_predefined else _mask_mongo_uri(active_uri)
+            return {
+                "connected": True,
+                "profile": "predefined" if is_predefined else active_profile,
+                "uri": display_uri
+            }
         except Exception:
             active_client = None
             active_uri = None
+            active_profile = None
     return {"connected": False}
 
 @app.get("/api/databases")
@@ -1071,7 +1149,7 @@ def delete_document(req: DeleteDocumentRequest):
 
 @app.get("/api/config")
 def get_config():
-    return {"predefined_uri": PREDEFINED_URI}
+    return {"predefined_available": bool(PREDEFINED_URI)}
 
 
 # Serve Frontend SPA
