@@ -17,15 +17,16 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
 
-from fastapi import FastAPI, HTTPException, Body, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
 import httpx
 from bson import ObjectId
-from pymongo import MongoClient, DESCENDING
+from pymongo import MongoClient, DESCENDING, UpdateOne
+from pymongo.errors import DuplicateKeyError
 
 # ==========================================
 # 1. CONFIGURATIONS
@@ -34,6 +35,8 @@ load_dotenv()
 MONGO_URI = os.environ.get("MONGO_URI") or os.environ.get("MONGODB_URI", "mongodb+srv://mltb-2:mltb-2@cluster0.56sdwsb.mongodb.net")
 DB_NAME = os.environ.get("MONGO_DB_NAME", "alive_manager")
 PREDEFINED_URI = os.environ.get("MONGODB_PREDEFINED_URI", MONGO_URI)
+
+DHAKA_TZ = datetime.timezone(datetime.timedelta(hours=6))
 
 # Auto-detect BASE_URL from platform env vars if not explicitly set
 def _detect_base_url():
@@ -150,8 +153,7 @@ def _reindex_targets(prioritized_id: Optional[str] = None, desired_order: Option
 
 def add_target(name: str, url: str, interval: int = 10, order: Optional[int] = None) -> str:
     """Adds a new Keep-Alive target to targets collection."""
-    dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
-    created_at = datetime.datetime.now(dhaka_tz).isoformat()
+    created_at = datetime.datetime.now(DHAKA_TZ).isoformat()
     desired_order = order
     if order is None:
         try:
@@ -236,8 +238,7 @@ def get_active_targets():
 def update_target_ping_status(target_id: str, status: str, response_time: int, status_code: int):
     """Updates target metrics on pinger success/failure."""
     try:
-        dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
-        last_pinged_at = datetime.datetime.now(dhaka_tz).isoformat()
+        last_pinged_at = datetime.datetime.now(DHAKA_TZ).isoformat()
         db.targets.update_one(
             {"_id": ObjectId(target_id)},
             {"$set": {
@@ -253,8 +254,7 @@ def update_target_ping_status(target_id: str, status: str, response_time: int, s
 def insert_ping_log(target_id: str, status: str, response_time: int, status_code: int, error_message: str = None):
     """Inserts a ping response execution log entry and caps logs globally to the last 100 without loading ID arrays into RAM."""
     try:
-        dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
-        timestamp = datetime.datetime.now(dhaka_tz).isoformat()
+        timestamp = datetime.datetime.now(DHAKA_TZ).isoformat()
         new_log = {
             "target_id": str(target_id),
             "timestamp": timestamp,
@@ -459,7 +459,6 @@ async def ping_and_log_target(target: Dict[str, Any]):
 async def scheduler_loop():
     """Infinite background scheduler loop checking for due pings with periodic GC."""
     logger.info("Keep-Alive background scheduler loop started.")
-    dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
     loop_count = 0
     
     while True:
@@ -470,7 +469,7 @@ async def scheduler_loop():
                 gc.collect()
                 
             active_targets = get_active_targets()
-            now = datetime.datetime.now(dhaka_tz)
+            now = datetime.datetime.now(DHAKA_TZ)
             
             ping_tasks = []
             for target in active_targets:
@@ -485,7 +484,7 @@ async def scheduler_loop():
                         last_pinged = datetime.datetime.fromisoformat(last_pinged_str)
                         # If stored timestamp is naive (old data), assume Dhaka time
                         if last_pinged.tzinfo is None:
-                            last_pinged = last_pinged.replace(tzinfo=dhaka_tz)
+                            last_pinged = last_pinged.replace(tzinfo=DHAKA_TZ)
                         time_delta = now - last_pinged
                         if time_delta.total_seconds() >= (interval_minutes * 60):
                             should_ping = True
@@ -497,7 +496,7 @@ async def scheduler_loop():
             
             if ping_tasks:
                 logger.info(f"Running {len(ping_tasks)} scheduled keep-alive pings...")
-                await asyncio.gather(*ping_tasks)
+                await asyncio.gather(*ping_tasks, return_exceptions=True)
             else:
                 logger.debug("Scheduler tick: no targets due for ping.")
                 
@@ -622,10 +621,10 @@ def api_create_target(target: TargetCreate):
     try:
         target_id = add_target(name=target.name, url=target.url, interval=target.interval, order=target.order)
         return {"success": True, "id": target_id, "message": "Target added successfully."}
+    except DuplicateKeyError:
+        raise HTTPException(status_code=400, detail="A keep-alive target with this URL already exists.")
     except Exception as e:
         logger.error(f"Error creating target: {e}")
-        if "UNIQUE constraint failed" in str(e):
-            raise HTTPException(status_code=400, detail="A keep-alive target with this URL already exists.")
         raise HTTPException(status_code=500, detail="Internal server error creating target")
 
 @app.put("/api/targets/{target_id}")
@@ -637,10 +636,10 @@ def api_update_target(target_id: str, target: TargetUpdate):
     try:
         update_target_details(target_id, name=target.name, url=target.url, interval=target.interval, order=target.order)
         return {"success": True, "message": "Target details updated."}
+    except DuplicateKeyError:
+        raise HTTPException(status_code=400, detail="A keep-alive target with this URL already exists.")
     except Exception as e:
         logger.error(f"Error updating target: {e}")
-        if "UNIQUE constraint failed" in str(e):
-            raise HTTPException(status_code=400, detail="A keep-alive target with this URL already exists.")
         raise HTTPException(status_code=500, detail="Internal server error updating target")
 
 @app.patch("/api/targets/{target_id}/toggle")
@@ -677,18 +676,20 @@ class ReorderPayload(BaseModel):
 def api_reorder_targets(payload: ReorderPayload):
     """Update target order sequence."""
     try:
-        for index, target_id in enumerate(payload.ordered_ids):
-            db.targets.update_one(
-                {"_id": ObjectId(target_id)},
-                {"$set": {"order": index + 1}}
-            )
+        ops = [
+            UpdateOne({"_id": ObjectId(target_id)}, {"$set": {"order": index + 1}})
+            for index, target_id in enumerate(payload.ordered_ids)
+            if ObjectId.is_valid(target_id)
+        ]
+        if ops:
+            db.targets.bulk_write(ops, ordered=False)
         return {"success": True, "message": "Targets reordered successfully."}
     except Exception as e:
         logger.error(f"Error reordering targets: {e}")
         raise HTTPException(status_code=500, detail="Internal server error reordering targets")
 
 @app.get("/api/targets/{target_id}/logs")
-def api_get_target_logs(target_id: str, limit: int = 20):
+def api_get_target_logs(target_id: str, limit: int = Query(20, ge=1, le=200)):
     """Get recent ping execution logs for performance graph."""
     existing = get_target_by_id(target_id)
     if not existing:
@@ -790,10 +791,9 @@ def db_serialize_doc(doc):
             if isinstance(v, ObjectId):
                 new_doc[k] = {"$oid": str(v)}
             elif isinstance(v, datetime.datetime):
-                dhaka_tz = datetime.timezone(datetime.timedelta(hours=6))
                 if v.tzinfo is None:
                     v = v.replace(tzinfo=datetime.timezone.utc)
-                v_dhaka = v.astimezone(dhaka_tz)
+                v_dhaka = v.astimezone(DHAKA_TZ)
                 new_doc[k] = {"$date": v_dhaka.isoformat()}
             elif isinstance(v, (dict, list)):
                 new_doc[k] = db_serialize_doc(v)
@@ -879,6 +879,7 @@ class DeleteDocumentRequest(BaseModel):
 @app.post("/api/connect")
 def connect_db(req: ConnectRequest):
     global active_client, active_uri, active_profile
+    new_client = None
     try:
         if req.profile == "predefined":
             if not PREDEFINED_URI:
@@ -914,11 +915,12 @@ def connect_db(req: ConnectRequest):
         
         # Save successfully connected client
         active_client = new_client
+        new_client = None
         active_uri = target_uri
         active_profile = target_profile
         
         # Get initial list of databases
-        dbs = new_client.list_database_names()
+        dbs = active_client.list_database_names()
         display_uri = "Predefined MongoDB URL" if target_profile == "predefined" else _mask_mongo_uri(target_uri)
         return {
             "status": "success",
@@ -930,6 +932,11 @@ def connect_db(req: ConnectRequest):
     except HTTPException:
         raise
     except Exception as e:
+        if new_client is not None:
+            try:
+                new_client.close()
+            except Exception:
+                pass
         if active_client is not None:
             try:
                 active_client.close()
@@ -964,6 +971,10 @@ def connection_status():
                 "uri": display_uri
             }
         except Exception:
+            try:
+                active_client.close()
+            except Exception:
+                pass
             active_client = None
             active_uri = None
             active_profile = None
@@ -974,6 +985,85 @@ def list_databases():
     client = db_get_client()
     try:
         return {"databases": client.list_database_names()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/storage-stats")
+def get_storage_stats(db_name: Optional[str] = Query(None)):
+    """Retrieve total taken MongoDB storage across user databases and optional active DB breakdown."""
+    client = db_get_client()
+    system_dbs = {"local", "admin", "config"}
+    try:
+        user_used_bytes = 0
+        all_dbs_bytes = 0
+        db_entries = []
+        first_user_db = None
+
+        try:
+            list_db_result = client.admin.command("listDatabases")
+            for entry in list_db_result.get("databases", []):
+                name = entry.get("name")
+                size_on_disk = int(entry.get("sizeOnDisk", 0) or 0)
+                db_entries.append({"name": name, "sizeOnDisk": size_on_disk})
+                if name not in system_dbs:
+                    user_used_bytes += size_on_disk
+                    if first_user_db is None:
+                        first_user_db = name
+            all_dbs_bytes = int(list_db_result.get("totalSize") or sum(d["sizeOnDisk"] for d in db_entries))
+        except Exception:
+            # Fallback if listDatabases command is restricted for this user
+            for name in client.list_database_names():
+                if name in system_dbs:
+                    continue
+                if first_user_db is None:
+                    first_user_db = name
+                try:
+                    stats = client[name].command("dbStats")
+                    size = int(
+                        stats.get("totalSize")
+                        if stats.get("totalSize") is not None
+                        else (stats.get("storageSize", 0) or 0) + (stats.get("indexSize", 0) or 0)
+                    )
+                except Exception:
+                    size = 0
+                user_used_bytes += size
+                all_dbs_bytes += size
+                db_entries.append({"name": name, "sizeOnDisk": size})
+
+        active_db_stats = None
+        fs_total_bytes = None
+        probe_db = db_name or first_user_db
+        if probe_db:
+            try:
+                stats = client[probe_db].command("dbStats")
+                if stats.get("fsTotalSize"):
+                    fs_total_bytes = int(stats.get("fsTotalSize"))
+                if db_name:
+                    storage_sz = int(stats.get("storageSize", 0) or 0)
+                    index_sz = int(stats.get("indexSize", 0) or 0)
+                    total_sz = int(
+                        stats.get("totalSize")
+                        if stats.get("totalSize") is not None
+                        else storage_sz + index_sz
+                    )
+                    active_db_stats = {
+                        "name": db_name,
+                        "dataSize": int(stats.get("dataSize", 0) or 0),
+                        "storageSize": storage_sz,
+                        "indexSize": index_sz,
+                        "totalSize": total_sz,
+                    }
+            except Exception:
+                pass
+
+        return {
+            "total_used_bytes": user_used_bytes,
+            "all_dbs_bytes": all_dbs_bytes,
+            "default_quota_bytes": 512 * 1024 * 1024,
+            "fs_total_bytes": fs_total_bytes,
+            "active_db": active_db_stats,
+            "databases": db_entries,
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1031,9 +1121,12 @@ def list_documents(req: QueryRequest):
         filter_dict = {}
         if req.filter_query and req.filter_query.strip():
             try:
-                # We deserialize custom structures if present
                 raw_dict = json.loads(req.filter_query)
+                if not isinstance(raw_dict, dict):
+                    raise HTTPException(status_code=400, detail="Search filter must be a JSON object.")
                 filter_dict = db_deserialize_doc(raw_dict)
+            except HTTPException:
+                raise
             except json.JSONDecodeError as je:
                 raise HTTPException(status_code=400, detail=f"Invalid JSON in search filter: {str(je)}")
             except Exception as e:
@@ -1042,16 +1135,18 @@ def list_documents(req: QueryRequest):
         # Count matching documents
         total_docs = col.count_documents(filter_dict)
         
-        # Cap limit to maximum 100 to prevent excessive memory allocation
+        # Clamp page and limit to valid bounds
         effective_limit = min(max(req.limit, 1), 100)
+        effective_page = max(req.page, 1)
         
         # Prepare pagination & query
-        skip_count = (req.page - 1) * effective_limit
+        skip_count = (effective_page - 1) * effective_limit
         cursor = col.find(filter_dict)
         
         # Handle sorting
         if req.sort_field and req.sort_field.strip():
-            cursor = cursor.sort(req.sort_field, req.sort_order)
+            sort_dir = -1 if req.sort_order == -1 else 1
+            cursor = cursor.sort(req.sort_field.strip(), sort_dir)
             
         cursor = cursor.skip(skip_count).limit(effective_limit)
         
@@ -1061,9 +1156,9 @@ def list_documents(req: QueryRequest):
         return {
             "documents": serialized,
             "total": total_docs,
-            "page": req.page,
-            "limit": req.limit,
-            "pages": (total_docs + req.limit - 1) // req.limit if total_docs > 0 else 0
+            "page": effective_page,
+            "limit": effective_limit,
+            "pages": (total_docs + effective_limit - 1) // effective_limit if total_docs > 0 else 0
         }
     except HTTPException:
         raise
@@ -1106,11 +1201,11 @@ def update_document(req: UpdateDocumentRequest):
         # Parse incoming update payload
         document_bson = db_deserialize_doc(req.document)
         
-        # Make sure we don't accidentally try to modify the immutable _id field in the $set query
+        # Replace document fields while preserving _id so deleted keys are actually removed
         if "_id" in document_bson:
             del document_bson["_id"]
             
-        result = col.update_one({"_id": target_id}, {"$set": document_bson})
+        result = col.replace_one({"_id": target_id}, document_bson)
         
         if result.matched_count == 0:
             raise HTTPException(status_code=404, detail="Document not found or no changes made")

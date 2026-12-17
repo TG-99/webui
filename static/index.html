@@ -127,7 +127,7 @@
                         <button class="filter-btn" id="filter-inactive"
                             onclick="filterTargets('inactive')">Paused</button>
                         <button class="icon-btn-refresh" id="refresh-dashboard" onclick="loadDashboardData()"
-                            e="Refresh Dashboard">
+                            title="Refresh Dashboard">
                             <i class="fa-solid fa-rotate"></i>
                         </button>
                     </div>
@@ -151,7 +151,7 @@
 
             <!-- Footer -->
             <footer class="app-footer-bar">
-                <p>&copy; 2026 Keep-Alive Manager. Powered by FastAPI & SQLite. Engineered with Premium Glassmorphism.
+                <p>&copy; 2026 Keep-Alive Manager. Powered by FastAPI &amp; MongoDB. Engineered with Premium Glassmorphism.
                 </p>
             </footer>
         </div>
@@ -239,14 +239,40 @@
 
                         <!-- Active Connection Status Card -->
                         <div class="connection-status-card">
-                            <div class="status-indicator">
-                                <span class="pulse-dot"></span>
-                                <span class="status-text">Connected</span>
+                            <div class="connection-header-row">
+                                <div class="status-indicator">
+                                    <span class="pulse-dot"></span>
+                                    <span class="status-text">Connected</span>
+                                </div>
+                                <button id="btn-disconnect" class="btn btn-outline btn-xs" title="Disconnect">
+                                    <i class="fa-solid fa-power-off"></i> Disconnect
+                                </button>
                             </div>
                             <div id="active-host-text" class="active-host-text">-</div>
-                            <button id="btn-disconnect" class="btn btn-outline btn-sm btn-block">
-                                <i class="fa-solid fa-power-off"></i> Disconnect
-                            </button>
+                        </div>
+
+                        <!-- Cluster Storage Usage Card -->
+                        <div class="storage-status-card" id="storage-status-card">
+                            <div class="storage-header">
+                                <span class="storage-title">
+                                    <i class="fa-solid fa-hard-drive"></i> Storage
+                                </span>
+                                <select id="storage-quota-select" class="storage-quota-select" title="MongoDB Given Storage Quota" aria-label="MongoDB Given Storage Quota">
+                                    <option value="536870912" selected>512 MB (M0)</option>
+                                    <option value="2147483648">2 GB (M2)</option>
+                                    <option value="5368709120">5 GB (M5)</option>
+                                    <option value="10737418240">10 GB</option>
+                                    <option value="auto">Auto (Disk)</option>
+                                </select>
+                            </div>
+                            <div class="storage-bar-track">
+                                <div id="storage-bar-fill" class="storage-bar-fill" style="width: 0%;"></div>
+                            </div>
+                            <div class="storage-meta-row">
+                                <span id="storage-usage-text">0 B / 512 MB</span>
+                                <span id="storage-percent-text">0%</span>
+                            </div>
+                            <div id="active-db-storage-text" class="active-db-storage-text hidden"></div>
                         </div>
 
                         <!-- Database Selector -->
@@ -269,10 +295,6 @@
                                     type="button">
                                     <i class="fa-solid fa-plus"></i>
                                 </button>
-                            </div>
-                            <div class="search-box">
-                                <i class="fa-solid fa-magnifying-glass"></i>
-                                <input type="text" id="collection-search" placeholder="Filter collections...">
                             </div>
                             <div id="collections-list" class="collections-list">
                                 <div class="empty-state-text">Select a database to view collections</div>
@@ -305,51 +327,6 @@
                                 </button>
                             </div>
                         </header>
-
-                        <!-- Advanced Query Bar Panel -->
-                        <section class="query-section">
-                            <div class="query-panel-card">
-                                <div class="query-card-header">
-                                    <div class="header-title">
-                                        <i class="fa-solid fa-filter"></i>
-                                        <span>Search Query Filter</span>
-                                    </div>
-                                    <button id="btn-toggle-query-help" class="query-help-btn" type="button">
-                                        <span>Query Help</span>
-                                    </button>
-                                </div>
-                                <div class="query-help-content hidden" id="query-help-content">
-                                    <p>Enter a standard MongoDB JSON query. You can filter by fields, use query
-                                        operators, or target ObjectIds. Example syntax:</p>
-                                    <div class="examples-grid">
-                                        <code>{} <span class="comment">// Match all</span></code>
-                                        <code>{"status": "active"} <span class="comment">// Standard match</span></code>
-                                        <code>{"age": {"$gte": 21}} <span class="comment">// Greater/Equal</span></code>
-                                        <code>{"_id": {"$oid": "60c72b..."}} <span class="comment">// Match by ObjectId</span></code>
-                                    </div>
-                                </div>
-                                <div class="query-body">
-                                    <textarea id="query-filter-input" placeholder="{}" spellcheck="false"></textarea>
-                                    <div class="query-actions">
-                                        <div class="sort-inputs">
-                                            <input type="text" id="query-sort-field" placeholder="Sort by field...">
-                                            <div class="custom-select-wrapper">
-                                                <select id="query-sort-order">
-                                                    <option value="1">Ascending (1)</option>
-                                                    <option value="-1">Descending (-1)</option>
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div class="action-buttons">
-                                            <button id="btn-reset-query" class="btn btn-outline"
-                                                type="button">Reset</button>
-                                            <button id="btn-run-query" class="btn btn-primary" type="button">Find
-                                                Documents</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </section>
 
                         <!-- Document Dashboard Workspace -->
                         <section class="document-section">

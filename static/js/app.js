@@ -82,52 +82,87 @@ document.addEventListener('DOMContentLoaded', () => {
   // Initialize theme system
   initGlobalTheme();
 
-  // Initial fetch of dashboard details
-  loadDashboardData();
-
-  // Set up auto-refresh polling every 30 seconds
-  pollingInterval = setInterval(loadDashboardData, 30000);
-
   // Tab switching handler
   const tabs = document.querySelectorAll('.tab-btn');
   const aliveTabContent = document.getElementById('alive-tab-content');
   const dbTabContent = document.getElementById('db-tab-content');
 
+  function activateTab(targetTab) {
+    const normalizedTab = targetTab === 'db' ? 'db' : 'alive';
+    localStorage.setItem('active-tab', normalizedTab);
+
+    tabs.forEach(t => {
+      t.classList.toggle('active', t.getAttribute('data-tab') === normalizedTab);
+    });
+
+    if (normalizedTab === 'alive') {
+      aliveTabContent.style.display = 'block';
+      dbTabContent.style.display = 'none';
+
+      // Start or resume keep-alive polling if stopped
+      if (!pollingInterval) {
+        loadDashboardData();
+        pollingInterval = setInterval(loadDashboardData, 30000);
+      }
+    } else {
+      aliveTabContent.style.display = 'none';
+      dbTabContent.style.display = 'block';
+
+      // Pause keep-alive polling to save resources
+      if (pollingInterval) {
+        clearInterval(pollingInterval);
+        pollingInterval = null;
+      }
+
+      // Lazy initialize the DB Explorer IIFE if not already initialized
+      if (window.initDbExplorer) {
+        window.initDbExplorer();
+      }
+    }
+  }
+
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
-      const targetTab = tab.getAttribute('data-tab');
-      
-      // Update active classes on tab buttons
-      tabs.forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-
-      if (targetTab === 'alive') {
-        aliveTabContent.style.display = 'block';
-        dbTabContent.style.display = 'none';
-        
-        // Resume keep-alive polling if stopped
-        if (!pollingInterval) {
-          loadDashboardData();
-          pollingInterval = setInterval(loadDashboardData, 30000);
-        }
-      } else if (targetTab === 'db') {
-        aliveTabContent.style.display = 'none';
-        dbTabContent.style.display = 'block';
-        
-        // Pause keep-alive polling to save resources
-        if (pollingInterval) {
-          clearInterval(pollingInterval);
-          pollingInterval = null;
-        }
-
-        // Lazy initialize the DB Explorer IIFE if not already initialized
-        if (window.initDbExplorer) {
-          window.initDbExplorer();
-        }
-      }
+      activateTab(tab.getAttribute('data-tab'));
     });
   });
+
+  // Restore last active tab on page load
+  activateTab(localStorage.getItem('active-tab') || 'alive');
+
+  // Close Keep-Alive modal on outside backdrop click or Escape
+  if (DOM.targetModal) {
+    DOM.targetModal.addEventListener('click', (e) => {
+      if (e.target === DOM.targetModal) closeModal();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && DOM.targetModal && DOM.targetModal.classList.contains('active')) {
+      closeModal();
+    }
+  });
 });
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function sanitizeHttpUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch (e) {
+    // ignore invalid URL
+  }
+  return '#';
+}
 
 // Toast notification function
 function showToast(message, type = 'success') {
@@ -144,7 +179,7 @@ function showToast(message, type = 'success') {
 
   toast.innerHTML = `
         <i class="fa-solid ${iconClass} toast-icon"></i>
-        <div class="toast-message">${message}</div>
+        <div class="toast-message">${escapeHtml(message)}</div>
         <button class="toast-close" onclick="dismissToast(this)">&times;</button>
     `;
 
@@ -152,19 +187,22 @@ function showToast(message, type = 'success') {
 
   // Auto remove after 4.5 seconds
   setTimeout(() => {
-    toast.classList.add('slideOut');
-    toast.addEventListener('animationend', () => {
-      toast.remove();
-    });
+    dismissToastElement(toast);
   }, 4500);
 }
 
-function dismissToast(button) {
-  const toast = button.closest('.toast');
+function dismissToastElement(toast) {
+  if (!toast || !toast.isConnected) return;
   toast.classList.add('slideOut');
+  const fallback = setTimeout(() => toast.remove(), 400);
   toast.addEventListener('animationend', () => {
+    clearTimeout(fallback);
     toast.remove();
-  });
+  }, { once: true });
+}
+
+function dismissToast(button) {
+  dismissToastElement(button.closest('.toast'));
 }
 
 // Fetch stats & targets from APIs
@@ -293,15 +331,18 @@ function createTargetCardElement(target, filtered) {
   // Formatting times
   const lastPing = target.last_pinged_at ? formatTime(target.last_pinged_at) : 'Never';
   const nextPing = calculateNextPing(target.last_pinged_at, target.interval, target.active);
+  const safeName = escapeHtml(target.name);
+  const safeHref = escapeHtml(sanitizeHttpUrl(target.url));
+  const safeDisplayUrl = escapeHtml(cleanURLDisplay(target.url));
 
   card.innerHTML = `
         <div class="card-header">
             <div class="target-title-wrap">
-                <h3 title="${target.name}">
-                    <span class="card-order-badge">#${targetIndex}</span>${target.name}
+                <h3 title="${safeName}">
+                    <span class="card-order-badge">#${targetIndex}</span>${safeName}
                 </h3>
-                <a href="${target.url}" target="_blank" rel="noopener noreferrer" class="target-url-link" title="Open App in New Tab">
-                    ${cleanURLDisplay(target.url)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.65rem;"></i>
+                <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="target-url-link" title="Open App in New Tab">
+                    ${safeDisplayUrl} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.65rem;"></i>
                 </a>
             </div>
             <span class="card-status-badge ${statusClass}">${statusText}</span>
@@ -513,10 +554,9 @@ function renderSparklinePath(svg, hoverInfo, logs, targetId) {
 window.showSparklineTip = function (targetId, latencyText, statusCode, index, timeText) {
   const hoverInfo = document.getElementById(`sparkline-hover-${targetId}`);
   if (hoverInfo) {
-    const target = appTargets.find(t => t.id == targetId);
-    const color = responseCodeIsHealthy(parseInt(statusCode)) ? 'var(--success)' : 'var(--danger)';
-    const timePart = timeText ? ` at ${timeText}` : '';
-    hoverInfo.innerHTML = `Point ${parseInt(index) + 1}${timePart}: <span style="color: ${color}">${latencyText} (${statusCode})</span>`;
+    const color = responseCodeIsHealthy(parseInt(statusCode, 10)) ? 'var(--success)' : 'var(--danger)';
+    const timePart = timeText ? ` at ${escapeHtml(timeText)}` : '';
+    hoverInfo.innerHTML = `Point ${parseInt(index, 10) + 1}${timePart}: <span style="color: ${color}">${escapeHtml(latencyText)} (${escapeHtml(statusCode)})</span>`;
   }
 }
 
@@ -773,8 +813,9 @@ async function handleFormSubmit(event) {
   const id = DOM.editId.value;
   const name = DOM.targetName.value;
   const url = DOM.targetUrl.value;
-  const interval = parseInt(DOM.targetInterval.value);
-  const order = DOM.targetOrder ? parseInt(DOM.targetOrder.value) : undefined;
+  const interval = parseInt(DOM.targetInterval.value, 10);
+  const parsedOrder = DOM.targetOrder ? parseInt(DOM.targetOrder.value, 10) : NaN;
+  const order = Number.isNaN(parsedOrder) ? undefined : parsedOrder;
 
   const payload = { name, url, interval, order };
 
@@ -861,10 +902,6 @@ function cleanURLDisplay(url) {
     currentPage: 1,
     pageSize: 10,
     totalPages: 1,
-    filterQuery: '{}',
-    sortField: '',
-    sortOrder: 1,
-    theme: 'system', // 'system', 'light', 'dark'
 
     // Modals state
     activeModal: null,
@@ -872,7 +909,11 @@ function cleanURLDisplay(url) {
     editingDocumentId: null,  // String id of the document being edited
 
     // Predefined URL config
-    predefinedAvailable: true
+    predefinedAvailable: true,
+
+    // Storage stats
+    storageStats: null,
+    storageQuotaSetting: localStorage.getItem('db_explorer_storage_quota') || '536870912'
   };
 
   // --- DOM ELEMENTS ---
@@ -892,10 +933,16 @@ function cleanURLDisplay(url) {
     activeHostText: document.getElementById('active-host-text'),
     btnDisconnect: document.getElementById('btn-disconnect'),
 
+    // Storage card
+    storageQuotaSelect: document.getElementById('storage-quota-select'),
+    storageBarFill: document.getElementById('storage-bar-fill'),
+    storageUsageText: document.getElementById('storage-usage-text'),
+    storagePercentText: document.getElementById('storage-percent-text'),
+    activeDbStorageText: document.getElementById('active-db-storage-text'),
+
     // Sidebar DB/Coll
     dbSelect: document.getElementById('db-select'),
     collectionsList: document.getElementById('collections-list'),
-    collectionSearch: document.getElementById('collection-search'),
     btnShowCreateColl: document.getElementById('btn-show-create-coll'),
     btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
     sidebar: document.querySelector('#dashboard-screen .sidebar'),
@@ -908,15 +955,6 @@ function cleanURLDisplay(url) {
     // Main Panel actions
     btnAddDoc: document.getElementById('btn-add-doc'),
     btnDropColl: document.getElementById('btn-drop-coll'),
-
-    // Query Bar
-    queryFilterInput: document.getElementById('query-filter-input'),
-    querySortField: document.getElementById('query-sort-field'),
-    querySortOrder: document.getElementById('query-sort-order'),
-    btnRunQuery: document.getElementById('btn-run-query'),
-    btnResetQuery: document.getElementById('btn-reset-query'),
-    btnToggleQueryHelp: document.getElementById('btn-toggle-query-help'),
-    queryHelpContent: document.getElementById('query-help-content'),
 
     // Documents Section
     documentCountLabel: document.getElementById('document-count-label'),
@@ -1039,14 +1077,25 @@ function cleanURLDisplay(url) {
     // Disconnect Trigger
     el.btnDisconnect.addEventListener('click', handleDisconnect);
 
+    // Storage quota preset selector
+    if (el.storageQuotaSelect) {
+      const validValues = Array.from(el.storageQuotaSelect.options).map(o => o.value);
+      if (validValues.includes(state.storageQuotaSetting)) {
+        el.storageQuotaSelect.value = state.storageQuotaSetting;
+      } else {
+        state.storageQuotaSetting = '536870912';
+        el.storageQuotaSelect.value = '536870912';
+      }
+      el.storageQuotaSelect.addEventListener('change', (e) => {
+        state.storageQuotaSetting = e.target.value;
+        localStorage.setItem('db_explorer_storage_quota', state.storageQuotaSetting);
+        renderStorageStats();
+      });
+    }
+
     // Database select picker
     el.dbSelect.addEventListener('change', (e) => {
       handleDatabaseSelect(e.target.value);
-    });
-
-    // Collection Filter Search Box
-    el.collectionSearch.addEventListener('input', (e) => {
-      filterCollectionsList(e.target.value);
     });
 
     // New Collection Trigger
@@ -1072,28 +1121,11 @@ function cleanURLDisplay(url) {
       });
     });
 
-    // Query Filter Execution
-    el.btnRunQuery.addEventListener('click', () => {
-      state.currentPage = 1;
-      fetchDocuments();
-    });
-
-    el.btnResetQuery.addEventListener('click', () => {
-      el.queryFilterInput.value = '{}';
-      el.querySortField.value = '';
-      el.querySortOrder.value = '1';
-      state.currentPage = 1;
-      fetchDocuments();
-    });
-
-    el.btnToggleQueryHelp.addEventListener('click', () => {
-      el.queryHelpContent.classList.toggle('hidden');
-    });
-
     // Refresh Documents List & Collection Stats
     el.btnRefreshDocs.addEventListener('click', () => {
       fetchDocuments();
       refreshCollectionStats();
+      fetchStorageStats();
     });
 
     // Pagination actions
@@ -1128,17 +1160,20 @@ function cleanURLDisplay(url) {
 
     el.documentForm.addEventListener('submit', handleSaveDocument);
 
-    // Close Modals triggers
-    document.querySelectorAll('.modal-close-trigger').forEach(trigger => {
-      trigger.addEventListener('click', closeModal);
-    });
-
-    // Close modal on outside backdrop click
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-      overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) closeModal();
+    // Close Modals triggers (scoped to DB Explorer modals container)
+    const dbModalsContainer = document.getElementById('db-modals-container');
+    if (dbModalsContainer) {
+      dbModalsContainer.querySelectorAll('.modal-close-trigger').forEach(trigger => {
+        trigger.addEventListener('click', closeModal);
       });
-    });
+
+      // Close modal on outside backdrop click
+      dbModalsContainer.querySelectorAll('.modal-overlay').forEach(overlay => {
+        overlay.addEventListener('click', (e) => {
+          if (e.target === overlay) closeModal();
+        });
+      });
+    }
 
     // Confirm danger execution
     el.btnConfirmDanger.addEventListener('click', handleConfirmDanger);
@@ -1205,6 +1240,7 @@ function cleanURLDisplay(url) {
         el.activeHostText.textContent = status.profile === 'predefined'
           ? 'Predefined MongoDB URL'
           : cleanUriForDisplay(state.uri);
+        fetchStorageStats();
         showToast('Connected', 'Resumed active connection.', 'success');
       } else {
         showScreen(el.connectionScreen);
@@ -1235,6 +1271,7 @@ function cleanURLDisplay(url) {
       showScreen(el.dashboardScreen);
 
       el.activeHostText.textContent = displayUri;
+      fetchStorageStats();
       showToast('Success', 'Successfully connected to database!', 'success');
     } catch (error) {
       showToast('Connection Failed', error.message, 'error');
@@ -1253,6 +1290,8 @@ function cleanURLDisplay(url) {
       state.collections = [];
       state.activeColl = '';
       state.documents = [];
+      state.storageStats = null;
+      renderStorageStats();
 
       // Reset view variables
       el.dbSelect.innerHTML = '<option value="" disabled selected>Select Database...</option>';
@@ -1309,20 +1348,87 @@ function cleanURLDisplay(url) {
 
     try {
       const data = await apiGet(`/api/collections?db_name=${encodeURIComponent(dbName)}`);
+      if (state.activeDb !== dbName) return;
       state.collections = data.collections;
       renderCollectionsList(state.collections);
+      fetchStorageStats();
     } catch (error) {
+      if (state.activeDb !== dbName) return;
       el.collectionsList.innerHTML = '<div class="empty-state-text error">Failed to load collections.</div>';
       showToast('Error', `Failed to list collections: ${error.message}`, 'error');
     }
   }
 
   function formatBytes(bytes) {
-    if (bytes === 0) return '0 B';
+    if (!bytes || bytes <= 0) return '0 B';
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  }
+
+  async function fetchStorageStats() {
+    if (!state.connected) return;
+    try {
+      const query = state.activeDb ? `?db_name=${encodeURIComponent(state.activeDb)}` : '';
+      const stats = await apiGet(`/api/storage-stats${query}`);
+      state.storageStats = stats;
+      renderStorageStats();
+    } catch (error) {
+      console.error('Failed to fetch storage stats:', error);
+    }
+  }
+
+  function renderStorageStats() {
+    if (!el.storageUsageText || !el.storagePercentText || !el.storageBarFill) return;
+
+    const stats = state.storageStats;
+    const usedBytes = Number(stats?.total_used_bytes || 0);
+    const defaultQuota = Number(stats?.default_quota_bytes || 536870912);
+    const quotaBytes = state.storageQuotaSetting === 'auto'
+      ? Number(stats?.fs_total_bytes || defaultQuota)
+      : (parseInt(state.storageQuotaSetting, 10) || defaultQuota);
+
+    const rawPct = quotaBytes > 0 ? (usedBytes / quotaBytes) * 100 : 0;
+    const clampedPct = Math.min(100, Math.max(0, rawPct));
+    const pctText = usedBytes > 0 && rawPct < 0.1 ? '<0.1%' : `${rawPct.toFixed(1)}%`;
+
+    el.storageBarFill.style.width = `${clampedPct}%`;
+    el.storageBarFill.classList.toggle('warn', rawPct >= 75 && rawPct < 90);
+    el.storageBarFill.classList.toggle('danger', rawPct >= 90);
+    el.storageUsageText.textContent = `${formatBytes(usedBytes)} / ${formatBytes(quotaBytes)}`;
+    el.storagePercentText.textContent = pctText;
+
+    if (el.activeDbStorageText) {
+      el.activeDbStorageText.replaceChildren();
+      if (stats?.active_db) {
+        const adb = stats.active_db;
+
+        const row = document.createElement('div');
+        row.className = 'active-db-storage-row';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'active-db-name';
+        nameSpan.textContent = adb.name;
+
+        const totalSpan = document.createElement('span');
+        totalSpan.className = 'active-db-total';
+        totalSpan.textContent = formatBytes(adb.totalSize);
+
+        row.appendChild(nameSpan);
+        row.appendChild(totalSpan);
+
+        const breakdown = document.createElement('div');
+        breakdown.className = 'active-db-breakdown';
+        breakdown.textContent = `Data ${formatBytes(adb.dataSize)} • Idx ${formatBytes(adb.indexSize)}`;
+
+        el.activeDbStorageText.appendChild(row);
+        el.activeDbStorageText.appendChild(breakdown);
+        el.activeDbStorageText.classList.remove('hidden');
+      } else {
+        el.activeDbStorageText.classList.add('hidden');
+      }
+    }
   }
 
   function renderCollectionsList(collections) {
@@ -1344,11 +1450,12 @@ function cleanURLDisplay(url) {
       item.className = 'collection-item';
       if (collName === state.activeColl) item.classList.add('active');
 
+      const safeCollName = escapeHtml(collName);
       item.innerHTML = `
-      <div class="collection-name-wrapper" title="${collName}">
+      <div class="collection-name-wrapper" title="${safeCollName}">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         <div class="collection-text-group">
-          <span class="collection-title">${collName}</span>
+          <span class="collection-title">${safeCollName}</span>
           <span class="collection-meta">${metaText}</span>
         </div>
       </div>
@@ -1383,13 +1490,6 @@ function cleanURLDisplay(url) {
     });
   }
 
-  function filterCollectionsList(query) {
-    const filtered = state.collections.filter(coll =>
-      coll.name.toLowerCase().includes(query.toLowerCase())
-    );
-    renderCollectionsList(filtered);
-  }
-
   function handleCollectionSelect(collName) {
     state.activeColl = collName;
     state.currentPage = 1;
@@ -1414,10 +1514,6 @@ function cleanURLDisplay(url) {
     el.bcColl.textContent = collName;
     el.btnAddDoc.disabled = false;
     el.btnDropColl.disabled = false;
-
-    // Reset query search and find
-    el.queryFilterInput.value = '{}';
-    el.querySortField.value = '';
 
     fetchDocuments();
   }
@@ -1445,6 +1541,7 @@ function cleanURLDisplay(url) {
 
       // Automatically select the newly created collection
       handleCollectionSelect(collectionName);
+      fetchStorageStats();
     } catch (error) {
       showToast('Creation Failed', error.message, 'error');
     }
@@ -1476,18 +1573,15 @@ function cleanURLDisplay(url) {
       const data = await apiGet(`/api/collections?db_name=${encodeURIComponent(state.activeDb)}`);
       state.collections = data.collections;
       renderCollectionsList(state.collections);
+      fetchStorageStats();
     } catch (error) {
       showToast('Drop Failed', error.message, 'error');
     }
   }
 
-  // --- DOCUMENTS SEARCH & FETCH ---
+  // --- DOCUMENTS FETCH ---
   async function fetchDocuments() {
     if (!state.activeDb || !state.activeColl) return;
-
-    const filterQuery = el.queryFilterInput.value.trim() || '{}';
-    const sortField = el.querySortField.value.trim() || null;
-    const sortOrder = parseInt(el.querySortOrder.value, 10);
 
     setIndicatorActive(true);
 
@@ -1495,9 +1589,6 @@ function cleanURLDisplay(url) {
       const data = await apiPost('/api/documents', {
         db_name: state.activeDb,
         collection_name: state.activeColl,
-        filter_query: filterQuery,
-        sort_field: sortField,
-        sort_order: sortOrder,
         page: state.currentPage,
         limit: state.pageSize
       });
@@ -1505,6 +1596,11 @@ function cleanURLDisplay(url) {
       state.documents = data.documents;
       state.totalDocs = data.total;
       state.totalPages = data.pages;
+
+      if (state.totalPages > 0 && state.currentPage > state.totalPages) {
+        state.currentPage = state.totalPages;
+        return fetchDocuments();
+      }
 
       renderDocumentsList();
       updatePaginationControls();
@@ -1570,7 +1666,7 @@ function cleanURLDisplay(url) {
       <div class="document-card-header">
         <span class="doc-id-badge" title="Copy Document ID">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-right: 4px;"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          ${docIdDisplay}
+          ${escapeHtml(docIdDisplay)}
         </span>
         <div class="doc-card-actions">
           <button class="btn-icon btn-doc-edit" title="Edit Document">
@@ -1721,6 +1817,7 @@ function cleanURLDisplay(url) {
       closeModal();
       fetchDocuments();
       refreshCollectionStats();
+      fetchStorageStats();
     } catch (error) {
       showToast('Save Failed', error.message, 'error');
     }
@@ -1739,6 +1836,7 @@ function cleanURLDisplay(url) {
       showToast('Success', 'Document deleted successfully.', 'success');
       fetchDocuments();
       refreshCollectionStats();
+      fetchStorageStats();
     } catch (error) {
       showToast('Deletion Failed', error.message, 'error');
     }
@@ -1825,15 +1923,6 @@ function cleanURLDisplay(url) {
     return escapeHtml(String(value));
   }
 
-  function escapeHtml(text) {
-    return text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
   // --- SYSTEM HELPERS ---
   function showScreen(screenEl) {
     // Hide all screens
@@ -1877,8 +1966,8 @@ function cleanURLDisplay(url) {
     toast.innerHTML = `
     <div class="toast-icon">${iconSvg}</div>
     <div class="toast-body">
-      <span class="toast-title">${title}</span>
-      <span class="toast-message">${message}</span>
+      <span class="toast-title">${escapeHtml(title)}</span>
+      <span class="toast-message">${escapeHtml(message)}</span>
     </div>
     <button class="toast-close-btn" title="Dismiss">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -1905,11 +1994,14 @@ function cleanURLDisplay(url) {
   }
 
   function removeToast(toast) {
+    if (!toast || !toast.isConnected) return;
     clearTimeout(toast.dataset.timer);
     toast.classList.add('removing');
+    const fallback = setTimeout(() => toast.remove(), 400);
     toast.addEventListener('animationend', () => {
+      clearTimeout(fallback);
       toast.remove();
-    });
+    }, { once: true });
   }
 
   function renderEmptyDocumentsState() {
@@ -1939,7 +2031,7 @@ function cleanURLDisplay(url) {
       </div>
       <h3 style="color: var(--danger);">Database Query Failed</h3>
       <p style="color: var(--text-secondary); max-width: 420px; font-family: var(--font-mono); margin-top: 10px; background: rgba(239,68,68,0.05); padding: 12px; border-radius: 6px; border: 1px dashed rgba(239,68,68,0.2);">
-        ${errorMsg}
+        ${escapeHtml(errorMsg)}
       </p>
     </div>
   `;
