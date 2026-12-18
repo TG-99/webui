@@ -58,8 +58,9 @@ GAMIZE_API_KEY = os.environ.get("GAMIZE_API_KEY", "JpNaECzAU8kM454GEyVd").strip(
 
 # ================= CONFIGURATION =================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
-ADMIN_ID = int(os.environ.get("ADMIN_ID", "0") or 0)
-ADMIN_IDS = {ADMIN_ID} if ADMIN_ID else set()
+_raw_admin_ids = [x.strip() for x in os.environ.get("ADMIN_ID", "").split(",") if x.strip().isdigit()]
+ADMIN_ID = int(_raw_admin_ids[0]) if _raw_admin_ids else 0
+ADMIN_IDS = {int(x) for x in _raw_admin_ids}
 
 def is_admin(user_id):
     return user_id in ADMIN_IDS
@@ -77,13 +78,16 @@ active_main_menus_lock = threading.Lock()
 
 def setup_bot_commands():
     try:
-        user_cmds = [
+        try:
+            bot.delete_my_commands(scope=BotCommandScopeDefault())
+        except Exception:
+            pass
+        admin_cmds = [
             BotCommand("start", "Main Menu & Dashboard")
         ]
-        bot.set_my_commands(user_cmds, scope=BotCommandScopeDefault())
         for aid in ADMIN_IDS:
             try:
-                bot.delete_my_commands(scope=BotCommandScopeChat(aid))
+                bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(aid))
             except Exception:
                 pass
     except Exception as e:
@@ -375,47 +379,29 @@ def get_all_whitelisted():
 def check_user_access(message_or_call):
     """
     Validates user authorization.
-    Rules:
-      1. ADMIN always has full unrestricted access.
-      2. If bot_access_mode == 'public', everyone is granted access.
-      3. If bot_access_mode == 'paused', only ADMIN & Whitelisted users are allowed.
+    Only configured ADMIN_IDS are permitted to use the bot.
     """
-    user_id = message_or_call.from_user.id
-    username = (message_or_call.from_user.username or "").strip()
+    from_user = getattr(message_or_call, "from_user", None)
+    user_id = from_user.id if from_user else 0
 
     if is_admin(user_id):
         return True
 
-    mode = get_setting("bot_access_mode", "public")
-    if mode == "public":
-        return True
-
-    if is_whitelisted(user_id, username):
-        return True
-
-    # User is unauthorized when paused
-    pause_msg = get_setting("pause_custom_message")
-    if not pause_msg:
-        pause_msg = (
-            "⏸️ <b>Ryze Automation Service Paused</b>\n\n"
-            "The bot is currently undergoing scheduled maintenance.\n"
-            "Only authorized & whitelisted accounts can use the service right now."
-        )
-
-    markup = InlineKeyboardMarkup()
-    markup.row(
-        InlineKeyboardButton("🔄 Check Status", callback_data="check_pause_status"),
-        InlineKeyboardButton("❌ Close", callback_data="close_message", style="danger")
+    deny_msg = (
+        "⛔ <b>Access Restricted</b>\n\n"
+        "This bot can only be used by the administrator."
     )
 
     if hasattr(message_or_call, "message"):  # CallbackQuery
         try:
-            bot.answer_callback_query(message_or_call.id, "⚠️ Bot is currently paused for maintenance.", show_alert=True)
-            bot.edit_message_text(pause_msg, message_or_call.message.chat.id, message_or_call.message.message_id, reply_markup=markup)
+            bot.answer_callback_query(message_or_call.id, "⛔ Admin access only.", show_alert=True)
         except Exception:
-            bot.send_message(message_or_call.message.chat.id, pause_msg, reply_markup=markup)
+            pass
     else:  # Message
-        bot.send_message(message_or_call.chat.id, pause_msg, reply_markup=markup)
+        try:
+            bot.send_message(message_or_call.chat.id, deny_msg)
+        except Exception:
+            pass
 
     return False
 
@@ -1233,7 +1219,7 @@ def render_admin_dashboard(chat_id, message_id=None):
     fleet_coins, total_harvested = compute_fleet_totals(users)
 
     is_paused = (mode == "paused")
-    mode_badge = "⏸️ Paused (Restricted)" if is_paused else "🟢 Public (Everyone)"
+    mode_badge = "🔒 Admin Only"
     alerts_badge = "🔔 Live Alerts Active" if alerts_enabled else "🔕 Muted (Quiet Mode)"
     now_bst_str = datetime.now(BST).strftime("%I:%M %p | %d %b %Y BST")
 
@@ -3206,9 +3192,9 @@ def cmd_balance(message):
 
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
-    user_id = message.from_user.id
-    if not is_admin(user_id) and not check_user_access(message):
+    if not check_user_access(message):
         return
+    user_id = message.from_user.id
     with active_main_menus_lock:
         active_menu = active_main_menus.get(user_id)
     if active_menu:
@@ -3422,6 +3408,8 @@ def cmd_backup(message):
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
+    if not check_user_access(call):
+        return
     user_id = call.from_user.id
     user = get_user(user_id)
     data = call.data
@@ -4282,6 +4270,8 @@ def handle_callbacks(call):
 # ================= MESSAGE INPUT HANDLER (STATE MACHINE) =================
 @bot.message_handler(func=lambda msg: True, content_types=["text"])
 def handle_text_inputs(message):
+    if not check_user_access(message):
+        return
     text = (message.text or "").strip()
     if text.startswith("/"):
         return
@@ -4395,11 +4385,6 @@ def handle_text_inputs(message):
             remove_from_whitelist(target)
             bot.send_message(message.chat.id, f"🗑️ <b>Removed from Whitelist:</b> <code>{target}</code>")
             render_whitelist_menu(message.chat.id, None)
-            return
-
-    # Check access permission for regular users
-    if not is_admin(user_id):
-        if not check_user_access(message):
             return
 
     # 0. Handling Custom Auto-Claim Time Input
@@ -4602,6 +4587,8 @@ if __name__ == "__main__":
     import signal
     if mongo_db is None:
         init_db()
+    if not ADMIN_IDS:
+        print("[!] WARNING: ADMIN_ID is not set. All Telegram bot access will be blocked until ADMIN_ID is configured.")
     print(f"[*] Starting Ryze Telegram Bot & Flask server on port {PORT} (MongoDB: {mongo_db.name})...")
     
     # 1. Start Flask web server in background thread
@@ -4621,9 +4608,13 @@ if __name__ == "__main__":
     t_session = threading.Thread(target=ryze_session_keepalive_daemon, daemon=True)
     t_session.start()
     
-    # 4. Set bot slash commands in Telegram menu
+    # 4. Set bot slash commands in Telegram menu (admin-only)
     try:
-        bot.set_my_commands([
+        try:
+            bot.delete_my_commands(scope=BotCommandScopeDefault())
+        except Exception:
+            pass
+        admin_cmds = [
             telebot.types.BotCommand("start", "Main Menu & Dashboard"),
             telebot.types.BotCommand("balance", "Check Balance, Data & Minutes"),
             telebot.types.BotCommand("data", "Internet Data Balance"),
@@ -4636,7 +4627,9 @@ if __name__ == "__main__":
             telebot.types.BotCommand("logout", "Logout Account"),
             telebot.types.BotCommand("help", "Commands Guide & Usage Rules"),
             telebot.types.BotCommand("admin", "Admin Hub & Telemetry Dashboard")
-        ])
+        ]
+        for aid in ADMIN_IDS:
+            bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(aid))
     except Exception as e:
         print("[!] set_my_commands error:", e)
     
