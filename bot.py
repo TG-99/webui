@@ -14,7 +14,12 @@
 """
 
 import os
+import sys
 import io
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 import time
 import json
 import uuid
@@ -76,6 +81,14 @@ app = Flask(__name__)
 active_main_menus = {}
 active_main_menus_lock = threading.Lock()
 
+import ryze_api
+import webui
+
+app.secret_key = webui.get_flask_secret_key()
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.register_blueprint(webui.web_bp)
+
 def setup_bot_commands():
     try:
         try:
@@ -96,7 +109,7 @@ def setup_bot_commands():
 threading.Thread(target=setup_bot_commands, daemon=True).start()
 
 # ================= FLASK & KEEP-ALIVE (FOR RENDER) =================
-@app.route("/")
+@app.route("/status")
 def health_check():
     now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST")
     return f"<h2>Terix Ryze Bot</h2><b>Status:</b> Online<br><b>BST Time:</b> {now_str}", 200
@@ -267,6 +280,16 @@ def init_db(client=None, db_name=None):
     except Exception:
         pass
 
+    webui.inject_db_collections(
+        mongo_db=mongo_db,
+        users_col=users_col,
+        bot_settings_col=bot_settings_col,
+        access_whitelist_col=access_whitelist_col,
+        sim_accounts_col=sim_accounts_col,
+        expired_session_alerts_col=expired_session_alerts_col,
+        daily_claim_records_col=daily_claim_records_col,
+        lock=db_lock,
+    )
     print(f"[MongoDB] Connected to database '{mongo_db.name}'")
 
 
@@ -2896,53 +2919,22 @@ def handle_milestone_claim(chat_id, message_id, user):
 
 def show_coin_balance_view(chat_id, user, message_id=None):
     me_res = api_get_me(user)
+    bal_res = _ryze_request(user, "GET", f"{BASE_URL}/api/v1/balance")
     loyalty_res = api_get_loyalty_profile(user)
     
-    if is_auth_error(me_res) or is_auth_error(loyalty_res):
+    if is_auth_error(me_res) or is_auth_error(bal_res) or is_auth_error(loyalty_res):
         send_session_expired(chat_id, message_id)
         return
         
-    mobile_bal = 0.0
-    data_bal = 0.0
-    voice_bal = 0
-    sms_bal = 0
-    pkg_name = "Ryze Prepaid"
-    exp_date = ""
-    
-    if me_res.get("status") == "success" and "data" in me_res:
-        d = me_res["data"]
-        profile = d.get("profile", {})
-        pkg_name = profile.get("package_name") or "Ryze Prepaid"
-        balance_info = d.get("balance_info", {})
-        rem_bal = balance_info.get("remaining_balance", {})
-        
-        try:
-            mobile_bal = float(rem_bal.get("mobile_balance") or 0.0)
-        except Exception:
-            mobile_bal = 0.0
-            
-        try:
-            data_bal = float(rem_bal.get("data_balance") or 0.0)
-        except Exception:
-            data_bal = 0.0
-            
-        try:
-            voice_bal = int(rem_bal.get("voice_balance") or 0)
-        except Exception:
-            voice_bal = 0
-            
-        try:
-            sms_bal = int(rem_bal.get("sms_balance") or 0)
-        except Exception:
-            sms_bal = 0
-            
-        exp_date = (
-            balance_info.get("expire_date")
-            or balance_info.get("expiry_date")
-            or profile.get("expire_date")
-            or profile.get("expiry_date")
-            or ""
-        )
+    summary = ryze_api.extract_balance_summary(me_res, bal_res, loyalty_res)
+    bal_data = summary["balance"]
+    prof_data = summary["profile"]
+    mobile_bal = bal_data["amount"]
+    data_bal = bal_data["remaining_internet"]
+    voice_bal = int(bal_data["remaining_minute"])
+    sms_bal = int(bal_data["remaining_sms"])
+    pkg_name = prof_data.get("package_name") or "Ryze Prepaid"
+    exp_date = bal_data.get("expiry") or ""
         
     if data_bal >= 1024:
         gb_bal = data_bal / 1024.0
@@ -4589,7 +4581,8 @@ if __name__ == "__main__":
         init_db()
     if not ADMIN_IDS:
         print("[!] WARNING: ADMIN_ID is not set. All Telegram bot access will be blocked until ADMIN_ID is configured.")
-    print(f"[*] Starting Ryze Telegram Bot & Flask server on port {PORT} (MongoDB: {mongo_db.name})...")
+    print(f"[*] Starting Ryze Telegram Bot & Web Management UI on port {PORT} (MongoDB: {mongo_db.name})...")
+    webui._get_web_credentials()
     
     # 1. Start Flask web server in background thread
     t_flask = threading.Thread(target=run_flask, daemon=True)
