@@ -54,6 +54,7 @@
           <div class="mini-row"><span class="muted">Active SIMs</span><strong id="mini-active-sims">—</strong></div>
           <div class="mini-row"><span class="muted">Fleet Coins</span><strong id="mini-fleet-coins">—</strong></div>
           <div class="mini-row"><span class="muted">Schedule</span><strong id="mini-autoclaim">—</strong></div>
+          <div class="mini-row"><span class="muted">Time</span><strong id="rail-bst-clock">—</strong></div>
         </div>
         <div class="rail-footer-actions">
           <button id="btn-theme-desktop" class="btn btn-soft btn-sm" style="flex:1">Theme</button>
@@ -71,11 +72,10 @@
           <div class="hero-top-bar">
             <div class="sim-pill-group">
               <span class="sim-chip-badge" id="hdr-sim-badge">SIM</span>
-              <button id="btn-open-sim-picker" class="sim-dropdown-btn">
+              <button id="btn-open-sim-picker" class="sim-dropdown-btn" type="button" title="Switch SIM">
                 <span id="hdr-msisdn">Select SIM</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
-              <select id="sim-selector" class="sim-select-desktop" aria-label="Selected SIM"></select>
             </div>
 
             <div class="hero-top-icons">
@@ -91,7 +91,10 @@
           </div>
 
           <div class="hero-greeting">
-            <div class="greet-sub">Hi <span id="hdr-name">there</span>,</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div class="greet-sub">Hi <span id="hdr-name">there</span>,</div>
+              <span class="sim-chip-badge" id="bst-clock">—</span>
+            </div>
             <h1 class="greet-title">Let's keep your data in check!</h1>
           </div>
         </div>
@@ -158,6 +161,7 @@
                     <span class="muted small" id="kpi-internet-sub">/ —</span>
                   </div>
                   <div class="thin-progress"><div class="thin-progress-fill" id="prog-internet"></div></div>
+                  <div class="muted small" id="kpi-internet-exp" style="margin-top:8px;">Valid till —</div>
                 </div>
 
                 <!-- Phone Call & SMS Split Cards -->
@@ -174,6 +178,7 @@
                       <span class="muted small" id="kpi-minutes-sub">Mins</span>
                     </div>
                     <div class="thin-progress"><div class="thin-progress-fill" id="prog-minutes"></div></div>
+                    <div class="muted small" id="kpi-minutes-exp" style="margin-top:8px;">Valid till —</div>
                   </div>
 
                   <div class="clean-card">
@@ -188,18 +193,19 @@
                       <span class="muted small" id="kpi-sms-sub">Messages</span>
                     </div>
                     <div class="thin-progress"><div class="thin-progress-fill" id="prog-sms"></div></div>
+                    <div class="muted small" id="kpi-sms-exp" style="margin-top:8px;">Valid till —</div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Offers For You Section (matches center screen Offers for you) -->
+            <!-- Active Packages & Validity Section -->
             <div class="section-block">
               <div class="section-header-row">
-                <h2 class="section-h">Offers for you</h2>
-                <button class="link-action" onclick="switchTab('offers')">See more</button>
+                <h2 class="section-h">Active Packages</h2>
+                <button class="link-action" onclick="switchTab('manage')">Details</button>
               </div>
-              <div id="home-featured-offers" class="featured-offers-row"></div>
+              <div id="home-active-packs" class="two-col-grid"></div>
             </div>
           </div>
         </div>
@@ -237,7 +243,7 @@
         </div>
       </section>
 
-      <!-- ================= TAB 3: INSIGHT (Matches Bottom-Right & Top-Left Screens) ================= -->
+      <!-- ================= TAB 3: INSIGHT ================= -->
       <section id="tab-insight" class="tab-panel">
         <div class="subpage-blue-bar">
           <button class="circle-icon-btn" onclick="switchTab('home')" title="Back">
@@ -250,14 +256,15 @@
         </div>
 
         <div class="page-wrap stack-md">
-          <!-- Main Internet Usage Line/Area Chart Card -->
-          <div class="clean-card">
+          <!-- Category & Date Filter Bar -->
+          <div class="clean-card stack-sm">
             <div class="insight-head-row">
-              <div class="usage-mini-head">
-                <div class="soft-icon-box sm">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-                </div>
-                <span class="muted small" style="font-weight:600">Internet Data Usage</span>
+              <div class="pill-strip" id="hist-kind-pills" style="padding-bottom:0;">
+                <button class="cat-pill active" data-kind="internet">Internet</button>
+                <button class="cat-pill" data-kind="calls">Calls</button>
+                <button class="cat-pill" data-kind="sms">SMS</button>
+                <button class="cat-pill" data-kind="recharges">Recharges</button>
+                <button class="cat-pill" data-kind="loyalty-points">Coins</button>
               </div>
               <div class="filter-row">
                 <div id="hist-date-controls" class="filter-row">
@@ -268,72 +275,37 @@
                   <input id="hist-month" type="number" min="1" max="12" class="input-pill-sm" style="width:66px" />
                   <input id="hist-year" type="number" min="2020" max="2035" class="input-pill-sm" style="width:82px" />
                 </div>
+                <button id="btn-apply-history" class="btn btn-primary btn-sm">Apply</button>
               </div>
-            </div>
-
-            <div class="insight-big-stat">
-              <strong id="insight-total-stat">0 MB</strong>
-              <span class="muted small" id="insight-stat-label">Used in selected range</span>
-            </div>
-
-            <div id="insight-area-chart" class="chart-box"></div>
-          </div>
-
-          <!-- 2-Column Mini Bar Charts (Phone Call Usage + SMS Usage) -->
-          <div class="two-col-grid">
-            <div class="clean-card">
-              <div class="usage-mini-head" style="margin-bottom:10px;">
-                <div class="soft-icon-box sm">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-                </div>
-                <span style="font-weight:700;font-size:13px;">Call &amp; Recharge Activity</span>
-              </div>
-              <div id="insight-bar-calls" class="mini-bars-wrap"></div>
-              <div class="muted small" id="insight-calls-avg" style="margin-top:8px;">—</div>
-            </div>
-
-            <div class="clean-card">
-              <div class="usage-mini-head" style="margin-bottom:10px;">
-                <div class="soft-icon-box sm">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-                </div>
-                <span style="font-weight:700;font-size:13px;">Coin &amp; SMS Summary</span>
-              </div>
-              <div id="insight-bar-coins" class="mini-bars-wrap"></div>
-              <div class="muted small" id="insight-coins-avg" style="margin-top:8px;">—</div>
             </div>
           </div>
 
-          <!-- Detailed Logs Switcher -->
+          <!-- 3 Real-Data Metric Cards -->
+          <div class="insight-kpi-grid">
+            <div class="clean-card insight-kpi-card">
+              <span class="muted small" id="insight-m1-label">Total Usage</span>
+              <strong class="insight-kpi-val" id="insight-m1-val">—</strong>
+              <span class="muted small" id="insight-m1-sub">Selected period</span>
+            </div>
+            <div class="clean-card insight-kpi-card">
+              <span class="muted small" id="insight-m2-label">Total Cost</span>
+              <strong class="insight-kpi-val" id="insight-m2-val">—</strong>
+              <span class="muted small" id="insight-m2-sub">Charged</span>
+            </div>
+            <div class="clean-card insight-kpi-card">
+              <span class="muted small" id="insight-m3-label">Activity</span>
+              <strong class="insight-kpi-val" id="insight-m3-val">—</strong>
+              <span class="muted small" id="insight-m3-sub">Records</span>
+            </div>
+          </div>
+
+          <!-- Activity Feed & Table -->
           <div class="clean-card">
             <div class="section-header-row" style="margin-bottom:12px;">
-              <h3 class="section-h" style="font-size:15px;">Detailed Logs</h3>
-              <div class="pill-strip" id="hist-kind-pills">
-                <button class="cat-pill active" data-kind="internet">Internet</button>
-                <button class="cat-pill" data-kind="calls">Calls</button>
-                <button class="cat-pill" data-kind="sms">SMS</button>
-                <button class="cat-pill" data-kind="recharges">Recharges</button>
-                <button class="cat-pill" data-kind="loyalty-points">Coins</button>
-              </div>
+              <h3 class="section-h" id="insight-list-title" style="font-size:15px;">Internet Activity</h3>
+              <span class="soft-pill" id="insight-count-pill">0 items</span>
             </div>
-            <div id="history-table-wrap" class="table-wrap"></div>
-          </div>
-
-          <!-- Coupons & Refer-and-Earn -->
-          <div class="two-col-grid">
-            <div class="clean-card">
-              <div class="section-header-row" style="margin-bottom:10px;">
-                <h3 class="section-h" style="font-size:15px;">Coupons &amp; Rewards</h3>
-                <button id="btn-load-rewards" class="link-action">Refresh</button>
-              </div>
-              <div id="rewards-coupons-wrap" class="stack-sm"></div>
-            </div>
-            <div class="clean-card">
-              <div class="section-header-row" style="margin-bottom:10px;">
-                <h3 class="section-h" style="font-size:15px;">Refer &amp; Earn · Subscriptions</h3>
-              </div>
-              <div id="rewards-refer-wrap" class="stack-sm"></div>
-            </div>
+            <div id="history-table-wrap"></div>
           </div>
         </div>
       </section>
@@ -436,8 +408,8 @@
               <form id="admin-settings-form" class="stack-sm">
                 <div class="two-col-tight">
                   <div class="field">
-                    <label for="set-claim-time">Auto-Claim BST</label>
-                    <input id="set-claim-time" type="text" placeholder="12:05" />
+                    <label for="set-claim-time">Auto-Claim Time</label>
+                    <input id="set-claim-time" type="text" placeholder="12:05 PM" />
                   </div>
                   <div class="field">
                     <label for="set-sim-limit">Max SIM Limit</label>

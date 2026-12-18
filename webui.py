@@ -197,6 +197,26 @@ def _active_session_filter():
 
 # ================= DB HELPERS =================
 
+def _parse_schedule_time_24h(raw_val):
+    """Parses 12-hour ('02:30 PM') or 24-hour ('14:30') time into canonical 'HH:MM'."""
+    s = str(raw_val or "").strip().upper()
+    for fmt in ("%I:%M %p", "%I:%M%p", "%H:%M"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            return dt.strftime("%H:%M")
+        except ValueError:
+            continue
+    return None
+
+
+def _format_schedule_time_12h(hhmm):
+    """Formats canonical 'HH:MM' (or already-12h string) into 'hh:mm AM/PM'."""
+    parsed = _parse_schedule_time_24h(hhmm)
+    if not parsed:
+        return "12:05 PM"
+    return datetime.strptime(parsed, "%H:%M").strftime("%I:%M %p")
+
+
 def _get_setting(key, default=None):
     _ensure_db()
     with _db_lock:
@@ -598,7 +618,7 @@ def _mark_msisdn_claimed_today(msisdn, coins_gained=0, last_balance=0):
         return
     _ensure_db()
     today_bst = datetime.now(BST).strftime("%Y-%m-%d")
-    now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M %p BST")
+    now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M %p")
     with _db_lock:
         _daily_claim_records_col.update_one(
             {"msisdn": str(msisdn)},
@@ -825,9 +845,10 @@ def api_overview():
                 "fleet_coins": fleet_coins,
                 "total_harvested": total_harvested,
                 "auto_claim_enabled": _get_setting("auto_claim_enabled", "0"),
-                "auto_claim_time": _get_setting("auto_claim_time", "12:05"),
+                "auto_claim_time": _format_schedule_time_12h(_get_setting("auto_claim_time", "12:05")),
+                "auto_claim_time_24h": _parse_schedule_time_24h(_get_setting("auto_claim_time", "12:05")) or "12:05",
                 "max_sim_limit": _get_setting("max_sim_limit", "4"),
-                "bst_now": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
+                "bst_now": datetime.now(BST).strftime("%d %b %Y, %I:%M:%S %p"),
             },
             "sims": sims,
             "selected_sim": active_sim,
@@ -1196,7 +1217,7 @@ def api_claim_daily():
         _invalidate_expired_session(sim, status="expired")
         return jsonify({"ok": False, "error": "Session expired during claim"}), 401
 
-    now_bst = datetime.now(BST).strftime("%I:%M %p BST")
+    now_bst = datetime.now(BST).strftime("%I:%M %p")
     streak_days, total_claimed = _update_user_streak(
         sim["user_id"],
         gained,
@@ -1325,7 +1346,7 @@ def _run_fleet_claim_all(trigger_label="Fleet WebUI"):
     failed_count = 0
 
     cbs = _api_callbacks()
-    now_bst = datetime.now(BST).strftime("%I:%M %p BST")
+    now_bst = datetime.now(BST).strftime("%I:%M %p")
 
     for sim in rows:
         msisdn = sim.get("msisdn")
@@ -1405,7 +1426,8 @@ def api_admin_settings():
                 "ok": True,
                 "settings": {
                     "auto_claim_enabled": _get_setting("auto_claim_enabled", "0"),
-                    "auto_claim_time": _get_setting("auto_claim_time", "12:05"),
+                    "auto_claim_time": _format_schedule_time_12h(_get_setting("auto_claim_time", "12:05")),
+                    "auto_claim_time_24h": _parse_schedule_time_24h(_get_setting("auto_claim_time", "12:05")) or "12:05",
                     "max_sim_limit": _get_setting("max_sim_limit", "4"),
                 },
             }
@@ -1416,11 +1438,9 @@ def api_admin_settings():
         val = "1" if str(data["auto_claim_enabled"]).lower() in ("1", "true", "yes", "on") else "0"
         _set_setting("auto_claim_enabled", val)
     if "auto_claim_time" in data:
-        t_val = str(data["auto_claim_time"]).strip()
-        if len(t_val) == 5 and t_val[2] == ":" and t_val[:2].isdigit() and t_val[3:].isdigit():
-            hh, mm = int(t_val[:2]), int(t_val[3:])
-            if 0 <= hh <= 23 and 0 <= mm <= 59:
-                _set_setting("auto_claim_time", f"{hh:02d}:{mm:02d}")
+        parsed_24 = _parse_schedule_time_24h(data["auto_claim_time"])
+        if parsed_24:
+            _set_setting("auto_claim_time", parsed_24)
     if "max_sim_limit" in data:
         try:
             lim = max(0, min(50, int(data["max_sim_limit"])))
@@ -1452,7 +1472,7 @@ def api_admin_export():
                     row[k] = "***REDACTED***"
 
     payload = {
-        "exported_at": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
+        "exported_at": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p"),
         "users": {str(u["user_id"]): u for u in all_users if "user_id" in u},
         "sim_accounts": all_sims,
         "settings": all_settings,
@@ -1482,13 +1502,15 @@ def background_autoclaim_daemon():
                 now_bst = datetime.now(BST)
                 cur_time_str = now_bst.strftime("%H:%M")
                 cur_date_str = now_bst.strftime("%Y-%m-%d")
-                scheduled_time = _get_setting("auto_claim_time", "12:05")
-                run_key = f"{cur_date_str} {scheduled_time}"
-                if cur_time_str == scheduled_time and last_executed_key != run_key:
+                scheduled_raw = _get_setting("auto_claim_time", "12:05")
+                scheduled_24 = _parse_schedule_time_24h(scheduled_raw) or "12:05"
+                scheduled_12 = _format_schedule_time_12h(scheduled_24)
+                run_key = f"{cur_date_str} {scheduled_24}"
+                if cur_time_str == scheduled_24 and last_executed_key != run_key:
                     last_executed_key = run_key
                     _set_setting("last_fleet_autoclaim_run", run_key)
-                    print(f"[AutoClaim] Running scheduled {scheduled_time} BST fleet claim...")
-                    res = _run_fleet_claim_all(trigger_label=f"Auto-Claim ({scheduled_time} BST)")
+                    print(f"[AutoClaim] Running scheduled {scheduled_12} fleet claim...")
+                    res = _run_fleet_claim_all(trigger_label=f"Auto-Claim ({scheduled_12})")
                     print(f"[AutoClaim] Finished: {res['summary']}")
         except Exception as e:
             print("[AutoClaim] Scheduler error:", e)

@@ -883,6 +883,9 @@ def extract_balance_summary(me_res, balance_res, loyalty_res):
     coins = safe_int(l_data.get("available_point"), 0)
     slab = l_data.get("slab") or "Silver"
 
+    raw_pkg_name = str(profile_info.get("package_name") or "").strip()
+    pkg_name = raw_pkg_name if (raw_pkg_name and not raw_pkg_name.isdigit()) else "Ryze Prepaid"
+
     return {
         "profile": {
             "name": profile_info.get("name") or "",
@@ -890,7 +893,8 @@ def extract_balance_summary(me_res, balance_res, loyalty_res):
             "msisdn": profile_info.get("msisdn") or "",
             "picture": profile_info.get("picture") or "",
             "refer_code": profile_info.get("refer_code") or "",
-            "package_name": profile_info.get("package_name") or package_info.get("package_id") or "Ryze Prepaid",
+            "package_name": pkg_name,
+            "package_id": str(package_info.get("package_id") or ""),
             "daily_check_in_title": bonus_info.get("daily_check_in_title") or "",
         },
         "balance": {

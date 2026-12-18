@@ -43,6 +43,67 @@ function fmtNum(n, dec = 0) {
   });
 }
 
+function getBstParts(date = new Date()) {
+  const parts = {};
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  })
+    .formatToParts(date)
+    .forEach((p) => {
+      if (p.type !== 'literal') parts[p.type] = p.value;
+    });
+  return parts;
+}
+
+function formatBstClock(date = new Date()) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Dhaka',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+function formatBstDateTime(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const dt = new Date(`${s}T00:00:00+06:00`);
+    if (!Number.isNaN(dt.getTime())) {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Dhaka',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(dt);
+    }
+  }
+  const hasTime = /\d{1,2}:\d{2}/.test(s);
+  const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s) ? `${s.replace(' ', 'T')}+06:00` : s;
+  const dt = new Date(normalized);
+  if (!Number.isNaN(dt.getTime()) && hasTime) {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dt);
+  }
+  return s;
+}
+
 function toast(msg, type = 'info') {
   const wrap = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -125,8 +186,6 @@ function setSelectedSim(msisdn) {
   } else {
     localStorage.removeItem('ryze_selected_msisdn');
   }
-  const sel = document.getElementById('sim-selector');
-  if (sel && sel.value !== state.selectedMsisdn) sel.value = state.selectedMsisdn;
 }
 
 function switchTab(tabName, triggerLoad = true) {
@@ -146,10 +205,7 @@ function switchTab(tabName, triggerLoad = true) {
 
   if (!triggerLoad) return;
   if (tabName === 'offers') loadProducts(false);
-  if (tabName === 'insight') {
-    loadHistory();
-    loadRewardsExtras();
-  }
+  if (tabName === 'insight') loadHistory();
   if (tabName === 'manage') {
     renderManageDonut();
     loadAdminData();
@@ -201,12 +257,8 @@ async function onSelectedSimChanged(msisdn) {
   setSelectedSim(msisdn);
   state.products = null;
   await loadSimDashboard(false);
-  renderHomeFeaturedOffers();
   if (state.activeTab === 'offers') loadProducts(false);
-  if (state.activeTab === 'insight') {
-    loadHistory();
-    loadRewardsExtras();
-  }
+  if (state.activeTab === 'insight') loadHistory();
 }
 
 window.selectSimFromModal = async (msisdn) => {
@@ -232,20 +284,10 @@ async function loadOverview(forceSync = false) {
 
   document.getElementById('mini-active-sims').textContent = `${data.fleet.active_sims} / ${data.fleet.total_sims}`;
   document.getElementById('mini-fleet-coins').textContent = fmtNum(data.fleet.fleet_coins);
-  document.getElementById('mini-autoclaim').textContent = (data.fleet.auto_claim_enabled === '1') ? `${data.fleet.auto_claim_time} BST` : 'Disabled';
+  document.getElementById('mini-autoclaim').textContent = (data.fleet.auto_claim_enabled === '1') ? data.fleet.auto_claim_time : 'Disabled';
   document.getElementById('rail-sub').textContent = `${data.fleet.active_sims} Active SIMs`;
 
-  const sel = document.getElementById('sim-selector');
-  sel.innerHTML = '';
-  if (!state.sims.length) {
-    sel.innerHTML = '<option value="">No SIMs</option>';
-  } else {
-    state.sims.forEach((s) => {
-      const opt = document.createElement('option');
-      opt.value = s.msisdn;
-      opt.textContent = `${s.local_msisdn} (${fmtNum(s.current_coins)} coins)`;
-      sel.appendChild(opt);
-    });
+  if (state.sims.length) {
     const existingSelected = state.sims.find((s) => s.msisdn === state.selectedMsisdn);
     const hasConnected = state.sims.some((s) => s.connected);
     if (existingSelected && (existingSelected.connected || !hasConnected)) {
@@ -255,12 +297,10 @@ async function loadOverview(forceSync = false) {
     } else if (state.sims[0]) {
       setSelectedSim(state.sims[0].msisdn);
     }
-    sel.value = state.selectedMsisdn;
   }
 
   renderSimsTable();
   await loadSimDashboard(forceSync);
-  renderHomeFeaturedOffers();
 }
 
 function renderBalanceText() {
@@ -319,11 +359,14 @@ async function loadSimDashboard(forceSync = false) {
   document.getElementById('hdr-msisdn').textContent = sim.local_msisdn;
   document.getElementById('hdr-sim-badge').textContent = sim.is_active ? 'Active SIM' : 'Linked SIM';
 
+  const rawPkg = String(p.package_name || '').trim();
+  const pkgName = rawPkg && !/^\d+$/.test(rawPkg) ? rawPkg : 'Ryze Prepaid';
+
   renderBalanceText();
   document.getElementById('kpi-coins').textContent = `${fmtNum(l.available_point, 0)} Coins`;
   document.getElementById('kpi-balance-sub').textContent = b.expiry
-    ? `Valid till ${b.expiry}${b.loan_amount > 0 ? ` · Loan ৳${fmtNum(b.loan_amount, 2)}` : ''}`
-    : `${p.package_name || 'Ryze Prepaid'}`;
+    ? `Valid till ${formatBstDateTime(b.expiry)}${b.loan_amount > 0 ? ` · Loan ৳${fmtNum(b.loan_amount, 2)}` : ''}`
+    : pkgName;
 
   const remMb = Number(b.remaining_internet || 0);
   const totMb = Number(b.total_internet || 0);
@@ -334,104 +377,79 @@ async function loadSimDashboard(forceSync = false) {
   document.getElementById('prog-internet').style.width = `${intPct}%`;
   document.getElementById('kpi-tier-line').textContent = `${l.slab || 'Silver'} Tier · ${sim.streak_days || 0}d streak`;
 
+  document.getElementById('kpi-internet-exp').textContent = _packExpiryLabel(summary.active_packs?.internet, b.expiry);
+
   const remMin = Number(b.remaining_minute || 0);
   const totMin = Number(b.total_minute || 0);
   document.getElementById('kpi-minutes').textContent = fmtNum(remMin, 0);
   document.getElementById('kpi-minutes-sub').textContent = totMin > 0 ? `/ ${fmtNum(totMin, 0)} Mins` : 'Minutes';
   document.getElementById('prog-minutes').style.width = `${totMin > 0 ? Math.min(100, Math.round((remMin / totMin) * 100)) : (remMin > 0 ? 100 : 0)}%`;
+  document.getElementById('kpi-minutes-exp').textContent = _packExpiryLabel(summary.active_packs?.minute, b.expiry);
 
   const remSms = Number(b.remaining_sms || 0);
   const totSms = Number(b.total_sms || 0);
   document.getElementById('kpi-sms').textContent = fmtNum(remSms, 0);
   document.getElementById('kpi-sms-sub').textContent = totSms > 0 ? `/ ${fmtNum(totSms, 0)} SMS` : 'Messages';
   document.getElementById('prog-sms').style.width = `${totSms > 0 ? Math.min(100, Math.round((remSms / totSms) * 100)) : (remSms > 0 ? 100 : 0)}%`;
+  document.getElementById('kpi-sms-exp').textContent = _packExpiryLabel(summary.active_packs?.sms, b.expiry);
 
   document.getElementById('store-coin-pill').textContent = `${fmtNum(l.available_point, 0)} Coins`;
   document.getElementById('store-bal-pill').textContent = `৳ ${fmtNum(b.amount, 2)}`;
 
-  document.getElementById('manage-plan-name').textContent = p.package_name || 'Ryze Prepaid';
-  document.getElementById('manage-plan-exp').textContent = `Active until: ${b.expiry || 'N/A'}`;
+  document.getElementById('manage-plan-name').textContent = sim.local_msisdn ? `${pkgName} · ${sim.local_msisdn}` : pkgName;
+  document.getElementById('manage-plan-exp').textContent = `Active until: ${b.expiry ? formatBstDateTime(b.expiry) : 'N/A'}`;
   document.getElementById('manage-roaming-txt').textContent = `Roaming: ${roaming_status}`;
 
   renderManageDonut();
   renderManageActivePacks();
+  renderHomeActivePacks();
 }
 
-async function renderHomeFeaturedOffers() {
-  const row = document.getElementById('home-featured-offers');
-  if (!state.products) {
-    await loadProducts(false);
-  }
+function _packExpiryLabel(packList, fallbackExpiry) {
+  const firstExp = (packList || []).map((pk) => pk?.expiry).find(Boolean);
+  const exp = firstExp || fallbackExpiry;
+  return exp ? `Valid till ${formatBstDateTime(exp)}` : 'No active validity';
+}
 
-  const featured = [];
-  const quickCoins = state.products?.quick_coin_packs || [];
-  if (quickCoins[1]) {
-    featured.push({ ...quickCoins[1], _isCoin: true, _head: 'Coin Exchange', _primary: true });
-  } else if (quickCoins[0]) {
-    featured.push({ ...quickCoins[0], _isCoin: true, _head: 'Coin Exchange', _primary: true });
-  }
-
-  const cats = state.products?.categories || {};
-  const extras = [...(cats.internet || []), ...(cats.bundle || []), ...(cats.add_ons || [])].slice(0, 2);
-  extras.forEach((p, i) => featured.push({ ...p, _isCoin: false, _head: p.tag || (i === 0 ? 'Internet Pack' : 'Bundle Pack'), _primary: false }));
-
-  if (!featured.length) {
-    row.innerHTML = '<div class="clean-card muted small">Tap Offers to browse packs.</div>';
+function renderHomeActivePacks() {
+  const el = document.getElementById('home-active-packs');
+  if (!el) return;
+  const packs = state.summary?.active_packs;
+  if (!packs) {
+    el.innerHTML = '';
     return;
   }
-
-  row.innerHTML = featured
+  const all = [
+    ...(packs.internet || []).map((x) => ({ ...x, _cat: 'Internet', _u: x.unit || 'MB' })),
+    ...(packs.minute || []).map((x) => ({ ...x, _cat: 'Voice', _u: x.unit || 'Mins' })),
+    ...(packs.sms || []).map((x) => ({ ...x, _cat: 'SMS', _u: x.unit || 'SMS' })),
+  ];
+  if (!all.length) {
+    el.innerHTML = '<div class="clean-card muted small">No active packages currently running.</div>';
+    return;
+  }
+  el.innerHTML = all
     .map((pk) => {
-      if (pk._isCoin) {
-        const coinLabel = pk.price >= 1000 ? `${fmtNum(pk.price / 1000, 0)}K Coins` : `${fmtNum(pk.price)} Coins`;
-        return `
-          <div class="promo-offer-card primary" onclick='buyWithCoin(${JSON.stringify({
-            id: pk.id,
-            product_code: pk.product_code,
-            price: pk.price,
-            name: pk.name || pk.size,
-          })})'>
-            <div class="promo-offer-head">${esc(pk._head)}</div>
-            <div class="promo-offer-body">
-              <div class="promo-offer-spec">${esc(pk.name || pk.size)}</div>
-              <div class="muted small">${esc(pk.validity || 'Instant')}</div>
-              <div class="promo-offer-foot">
-                <span>${esc(coinLabel)}</span>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-              </div>
-            </div>
-          </div>`;
-      }
-      const specs = [];
-      if (pk.internet) specs.push(pk.internet >= 1024 ? `${(pk.internet / 1024).toFixed(1)} GB` : `${pk.internet} MB`);
-      if (pk.minutes) specs.push(`${pk.minutes} Min`);
+      const rem = Number(pk.remaining ?? 0);
+      const tot = Number(pk.total ?? 0);
+      const pct = tot > 0 ? Math.min(100, Math.round((rem / tot) * 100)) : 100;
+      const expText = pk.expiry ? formatBstDateTime(pk.expiry) : 'N/A';
       return `
-        <div class="promo-offer-card" onclick='buyWithBalance(${JSON.stringify({
-          id: pk.id,
-          product_code: pk.product_code,
-          price: pk.price,
-          product_owner: pk.product_owner || 'CORE',
-          recharge_product_code: pk.recharge_product_code || null,
-          payment_product_code: pk.payment_product_code || null,
-          name: pk.name || pk.product_code,
-        })})'>
-          <div class="promo-offer-head">${esc(pk._head)}</div>
-          <div class="promo-offer-body">
-            <div class="promo-offer-spec">${esc(pk.name || specs.join(' + '))}</div>
-            <div class="muted small">${esc(pk.validity ? `${pk.validity} ${pk.validity_unit || 'Days'}` : 'Pack')}</div>
-            <div class="promo-offer-foot">
-              <span>৳${fmtNum(pk.price || 0, 2)}</span>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-            </div>
+        <div class="clean-card">
+          <div class="pack-item-top">
+            <span>${esc(pk.product_name || pk.product_code || pk._cat + ' Pack')}</span>
+            <span class="soft-pill">${esc(pk._cat)}</span>
           </div>
+          <div class="usage-metric-line compact" style="margin-bottom:6px;">
+            <strong>${fmtNum(rem, rem % 1 ? 1 : 0)} ${esc(pk._u)}</strong>
+            ${tot > 0 ? `<span class="muted small">/ ${fmtNum(tot, tot % 1 ? 1 : 0)} ${esc(pk._u)}</span>` : ''}
+          </div>
+          <div class="thin-progress"><div class="thin-progress-fill" style="width:${pct}%"></div></div>
+          <div class="muted small" style="margin-top:8px;">Valid till ${esc(expText)}</div>
         </div>`;
     })
     .join('');
 }
-
-document.getElementById('sim-selector').addEventListener('change', async (e) => {
-  await onSelectedSimChanged(e.target.value);
-});
 
 document.getElementById('btn-force-sync').addEventListener('click', async () => {
   toast('Syncing live balance...');
@@ -573,7 +591,7 @@ function renderManageActivePacks() {
             <span class="muted small">${fmtNum(rem, rem % 1 ? 1 : 0)}${tot > 0 ? ` / ${fmtNum(tot, tot % 1 ? 1 : 0)}` : ''} ${esc(pk._u)}</span>
           </div>
           <div class="thin-progress"><div class="thin-progress-fill" style="width:${pct}%"></div></div>
-          <div class="muted small" style="margin-top:6px;">Valid till ${esc(pk.expiry || 'N/A')}</div>
+          <div class="muted small" style="margin-top:6px;">Valid till ${esc(pk.expiry ? formatBstDateTime(pk.expiry) : 'N/A')}</div>
         </div>`;
     })
     .join('');
@@ -787,15 +805,17 @@ window.buyWithBalance = (pk) => {
   });
 };
 
-// ================= INSIGHT CHARTS & HISTORY =================
+// ================= INSIGHT ACTIVITY & HISTORY =================
 
 function initHistoryDates() {
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 86400 * 1000);
-  document.getElementById('hist-to').value = now.toISOString().slice(0, 10);
-  document.getElementById('hist-from').value = weekAgo.toISOString().slice(0, 10);
-  document.getElementById('hist-month').value = now.getMonth() + 1;
-  document.getElementById('hist-year').value = now.getFullYear();
+  const pNow = getBstParts(now);
+  const pAgo = getBstParts(weekAgo);
+  document.getElementById('hist-to').value = `${pNow.year}-${pNow.month}-${pNow.day}`;
+  document.getElementById('hist-from').value = `${pAgo.year}-${pAgo.month}-${pAgo.day}`;
+  document.getElementById('hist-month').value = Number(pNow.month);
+  document.getElementById('hist-year').value = Number(pNow.year);
 }
 initHistoryDates();
 
@@ -812,69 +832,155 @@ document.querySelectorAll('#hist-kind-pills .cat-pill').forEach((btn) => {
 });
 
 document.getElementById('btn-load-history').addEventListener('click', loadHistory);
+document.getElementById('btn-apply-history')?.addEventListener('click', loadHistory);
 
-function renderInsightCharts(items, kind) {
-  const areaEl = document.getElementById('insight-area-chart');
-  const barsCallsEl = document.getElementById('insight-bar-calls');
-  const barsCoinsEl = document.getElementById('insight-bar-coins');
+function _durationToSeconds(val, unit) {
+  const num = Number(val || 0);
+  if (Number.isNaN(num) || num < 0) return 0;
+  const u = String(unit || '').trim().toLowerCase();
+  if (u.startsWith('min')) return Math.round(num * 60);
+  if (u.startsWith('hr') || u.startsWith('hour')) return Math.round(num * 3600);
+  return Math.round(num);
+}
 
-  // Extract numeric points from real items (or fallback curve if empty)
-  const vals = items.slice(0, 10).map((it) => Number(it.usage ?? it.duration ?? it.amount ?? it.points ?? it.cost ?? 0)).reverse();
-  const totalVal = vals.reduce((a, b) => a + b, 0);
-  const unitMap = { internet: 'MB', calls: 'Mins', sms: 'SMS', recharges: 'BDT', 'loyalty-points': 'Coins' };
-  document.getElementById('insight-total-stat').textContent = `${fmtNum(totalVal, totalVal % 1 ? 1 : 0)} ${unitMap[kind] || ''}`;
-  document.getElementById('insight-stat-label').textContent = `${items.length} records in range`;
+function formatDurationMMSS(val, unit) {
+  const totalSec = _durationToSeconds(val, unit);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
-  const pts = vals.length >= 2 ? vals : [12, 28, 22, 46, 38, 60, 42];
-  const maxV = Math.max(...pts, 1);
-  const w = 520;
-  const h = 150;
-  const coords = pts.map((v, i) => {
-    const x = 16 + (i / (pts.length - 1)) * (w - 32);
-    const y = h - 20 - (v / maxV) * (h - 42);
-    return [x, y];
-  });
-  const poly = coords.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-  const areaPath = `M ${coords[0][0].toFixed(1)},${h - 18} L ${coords.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L ')} L ${coords[coords.length - 1][0].toFixed(1)},${h - 18} Z`;
-  const mid = coords[Math.floor(coords.length / 2)];
+function renderDirectionIcon(isOutgoing, small = false) {
+  const sizeCls = small ? ' sm' : '';
+  const icoSize = small ? 13 : 15;
+  if (isOutgoing === true) {
+    return `<span class="dir-badge out${sizeCls}" title="Outgoing" aria-label="Outgoing"><svg width="${icoSize}" height="${icoSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 2 22 2 22 8"/><line x1="22" y1="2" x2="14" y2="10"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span>`;
+  }
+  if (isOutgoing === false) {
+    return `<span class="dir-badge in${sizeCls}" title="Incoming" aria-label="Incoming"><svg width="${icoSize}" height="${icoSize}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 2 16 8 22 8"/><line x1="22" y1="2" x2="16" y2="8"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg></span>`;
+  }
+  return `<span class="soft-icon-box sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>`;
+}
 
-  areaEl.innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" width="100%" height="150" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0038a8" stop-opacity="0.22"/>
-          <stop offset="100%" stop-color="#0038a8" stop-opacity="0.0"/>
-        </linearGradient>
-      </defs>
-      <path d="${areaPath}" fill="url(#areaGrad)"/>
-      <polyline fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" points="${poly}"/>
-      <line x1="${mid[0].toFixed(1)}" y1="10" x2="${mid[0].toFixed(1)}" y2="${h - 18}" stroke="var(--border)" stroke-dasharray="3 3"/>
-      <circle cx="${mid[0].toFixed(1)}" cy="${mid[1].toFixed(1)}" r="4.5" fill="var(--blue)" stroke="#ffffff" stroke-width="2"/>
-    </svg>`;
-
-  const renderDualBars = (container, pairs) => {
-    const bw = 240;
-    const bh = 95;
-    const maxB = Math.max(...pairs.flat(), 1);
-    const colsSvg = pairs
-      .map(([a, b], idx) => {
-        const x0 = 22 + idx * 72;
-        const h1 = Math.max(8, (a / maxB) * 66);
-        const h2 = Math.max(12, (b / maxB) * 66);
-        return `
-          <rect x="${x0}" y="${bh - 18 - h1}" width="16" height="${h1}" rx="4" fill="var(--periwinkle)" opacity="0.55"/>
-          <rect x="${x0 + 20}" y="${bh - 18 - h2}" width="16" height="${h2}" rx="4" fill="var(--blue)"/>`;
-      })
-      .join('');
-    container.innerHTML = `<svg viewBox="0 0 ${bw} ${bh}" width="100%" height="95">${colsSvg}</svg>`;
+function renderInsightSummary(items, kind) {
+  const titles = {
+    internet: 'Internet Sessions',
+    calls: 'Call Logs',
+    sms: 'SMS Logs',
+    recharges: 'Recharge History',
+    'loyalty-points': 'Coin Transactions',
   };
+  document.getElementById('insight-list-title').textContent = titles[kind] || 'Activity';
+  document.getElementById('insight-count-pill').textContent = `${items.length} items`;
 
-  renderDualBars(barsCallsEl, [[28, 48], [18, 35], [40, 55]]);
-  renderDualBars(barsCoinsEl, [[45, 72], [30, 42], [41, 64]]);
+  let m1Label = 'Total Usage';
+  let m1Val = '0';
+  let m1Sub = 'Selected period';
+  let m2Label = 'Total Cost';
+  let m2Val = '৳ 0.00';
+  let m2Sub = 'Charged';
 
-  const sim = state.sims.find((s) => s.msisdn === state.selectedMsisdn);
-  document.getElementById('insight-calls-avg').textContent = `Balance: ৳${fmtNum(state.summary?.balance?.amount || 0, 2)}`;
-  document.getElementById('insight-coins-avg').textContent = `Lifetime: ${fmtNum(sim?.total_claimed || 0)} Coins`;
+  if (kind === 'internet') {
+    const totalMb = items.reduce((s, r) => s + Number(r.usage || 0), 0);
+    const totalCost = items.reduce((s, r) => s + Number(r.cost || 0), 0);
+    m1Label = 'Data Used';
+    m1Val = totalMb >= 1024 ? `${fmtNum(totalMb / 1024, 2)} GB` : `${fmtNum(totalMb, 1)} MB`;
+    m2Val = `৳ ${fmtNum(totalCost, 2)}`;
+  } else if (kind === 'calls') {
+    const totalSec = items.reduce((s, r) => s + _durationToSeconds(r.duration, r.duration_unit), 0);
+    const totalCost = items.reduce((s, r) => s + Number(r.cost || 0), 0);
+    m1Label = 'Call Duration';
+    m1Val = formatDurationMMSS(totalSec, 'sec');
+    m1Sub = 'mm:ss total';
+    m2Val = `৳ ${fmtNum(totalCost, 2)}`;
+  } else if (kind === 'sms') {
+    const totalSms = items.reduce((s, r) => s + Number(r.usage ?? 1), 0);
+    const totalCost = items.reduce((s, r) => s + Number(r.cost || 0), 0);
+    m1Label = 'SMS Sent';
+    m1Val = `${fmtNum(totalSms, 0)}`;
+    m2Val = `৳ ${fmtNum(totalCost, 2)}`;
+  } else if (kind === 'recharges') {
+    const totalAmt = items.reduce((s, r) => s + Number(r.amount || 0), 0);
+    m1Label = 'Total Recharged';
+    m1Val = `৳ ${fmtNum(totalAmt, 2)}`;
+    m2Label = 'Average';
+    m2Val = items.length ? `৳ ${fmtNum(totalAmt / items.length, 2)}` : '৳ 0.00';
+    m2Sub = 'Per recharge';
+  } else if (kind === 'loyalty-points') {
+    const earned = items.filter((r) => r.is_earned !== false).reduce((s, r) => s + Number(r.points || 0), 0);
+    const spent = items.filter((r) => r.is_earned === false).reduce((s, r) => s + Number(r.points || 0), 0);
+    m1Label = 'Coins Earned';
+    m1Val = `+${fmtNum(earned, 0)}`;
+    m1Sub = 'In selected month';
+    m2Label = 'Coins Used';
+    m2Val = fmtNum(spent, 0);
+    m2Sub = 'Redeemed';
+  }
+
+  document.getElementById('insight-m1-label').textContent = m1Label;
+  document.getElementById('insight-m1-val').textContent = m1Val;
+  document.getElementById('insight-m1-sub').textContent = m1Sub;
+  document.getElementById('insight-m2-label').textContent = m2Label;
+  document.getElementById('insight-m2-val').textContent = m2Val;
+  document.getElementById('insight-m2-sub').textContent = m2Sub;
+  document.getElementById('insight-m3-label').textContent = 'Records';
+  document.getElementById('insight-m3-val').textContent = fmtNum(items.length, 0);
+  document.getElementById('insight-m3-sub').textContent = items.length === 1 ? 'Entry' : 'Entries';
+}
+
+function formatHistoryRowCard(row, kind) {
+  let title = 'Activity';
+  let sub = '';
+  let primary = '';
+  let secondary = '';
+
+  if (kind === 'internet') {
+    const mb = Number(row.usage || 0);
+    title = mb >= 1024 ? `${fmtNum(mb / 1024, 2)} GB Session` : `${fmtNum(mb, 1)} MB Session`;
+    sub = formatBstDateTime(row.start_at || row.end_at || '');
+    primary = mb >= 1024 ? `${fmtNum(mb / 1024, 2)} GB` : `${fmtNum(mb, 1)} MB`;
+    secondary = `৳${fmtNum(row.cost || 0, 2)}`;
+  } else if (kind === 'calls') {
+    title = row.msisdn || 'Call';
+    sub = formatBstDateTime(row.date || '');
+    primary = formatDurationMMSS(row.duration, row.duration_unit);
+    secondary = `৳${fmtNum(row.cost || 0, 2)}`;
+  } else if (kind === 'sms') {
+    title = row.msisdn || 'SMS';
+    sub = formatBstDateTime(row.date || '');
+    primary = `${fmtNum(row.usage ?? 1, 0)} SMS`;
+    secondary = `৳${fmtNum(row.cost || 0, 2)}`;
+  } else if (kind === 'recharges') {
+    title = row.msisdn ? `Recharge · ${row.msisdn}` : 'Account Recharge';
+    sub = formatBstDateTime(row.date || '');
+    primary = `+৳${fmtNum(row.amount || 0, 2)}`;
+    secondary = 'Credited';
+  } else {
+    title = row.title || 'Coin Activity';
+    sub = formatBstDateTime(row.created_at || '');
+    const sign = row.is_earned === false ? '-' : '+';
+    primary = `${sign}${fmtNum(row.points || 0, 0)}`;
+    secondary = row.expire_at ? `Exp ${formatBstDateTime(row.expire_at)}` : 'Coins';
+  }
+
+  const iconHtml = (kind === 'calls' || kind === 'sms')
+    ? renderDirectionIcon(row.is_outgoing, false)
+    : `<div class="soft-icon-box sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>`;
+
+  return `
+    <div class="activity-row-card">
+      <div class="activity-row-left">
+        ${iconHtml}
+        <div style="min-width:0;">
+          <div class="activity-row-title">${esc(title)}</div>
+          <div class="muted small">${esc(sub || '—')}</div>
+        </div>
+      </div>
+      <div class="activity-row-right">
+        <div class="activity-row-amt">${esc(primary)}</div>
+        <div class="muted small">${esc(secondary)}</div>
+      </div>
+    </div>`;
 }
 
 async function loadHistory() {
@@ -893,47 +999,48 @@ async function loadHistory() {
   });
   const { ok, data } = await apiFetch(`/api/history/${state.historyKind}?${q.toString()}`);
   if (!ok || !data.ok) {
-    renderInsightCharts([], state.historyKind);
+    renderInsightSummary([], state.historyKind);
     wrap.innerHTML = `<div class="alert alert-error">${esc(data.error || 'Failed to load history')}</div>`;
     return;
   }
   const items = data.items || [];
-  renderInsightCharts(items, state.historyKind);
+  renderInsightSummary(items, state.historyKind);
   if (!items.length) {
     wrap.innerHTML = '<div class="muted small">No records found for this period.</div>';
     return;
   }
-  const cols = Object.keys(items[0]).filter((k) => typeof items[0][k] !== 'object').slice(0, 7);
-  const head = cols.map((c) => `<th>${esc(c)}</th>`).join('');
-  const body = items.slice(0, 80).map((row) => `<tr>${cols.map((c) => `<td>${esc(row[c])}</td>`).join('')}</tr>`).join('');
-  wrap.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+
+  const dateCols = new Set(['date', 'start_at', 'end_at', 'created_at', 'expire_at', 'expiry']);
+  const skipCols = state.historyKind === 'calls' ? new Set(['duration_unit']) : new Set();
+  const cols = Object.keys(items[0])
+    .filter((k) => typeof items[0][k] !== 'object' && !skipCols.has(k))
+    .slice(0, 7);
+  const head = cols
+    .map((c) => `<th>${esc(c === 'is_outgoing' ? 'type' : c.replace(/_/g, ' '))}</th>`)
+    .join('');
+  const body = items
+    .slice(0, 80)
+    .map((row) => {
+      const tds = cols
+        .map((c) => {
+          if (c === 'is_outgoing') {
+            return `<td>${renderDirectionIcon(row[c], true)}</td>`;
+          }
+          if (state.historyKind === 'calls' && c === 'duration') {
+            return `<td>${esc(formatDurationMMSS(row.duration, row.duration_unit))}</td>`;
+          }
+          return `<td>${esc(dateCols.has(c) ? formatBstDateTime(row[c]) : row[c])}</td>`;
+        })
+        .join('');
+      return `<tr>${tds}</tr>`;
+    })
+    .join('');
+
+  const mobileCards = items.slice(0, 80).map((r) => formatHistoryRowCard(r, state.historyKind)).join('');
+  wrap.innerHTML = `
+    <div class="activity-feed-mobile">${mobileCards}</div>
+    <div class="table-wrap activity-feed-desktop"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
-
-async function loadRewardsExtras() {
-  const cWrap = document.getElementById('rewards-coupons-wrap');
-  const rWrap = document.getElementById('rewards-refer-wrap');
-  if (!state.selectedMsisdn) return;
-  const { ok, data } = await apiFetch(`/api/rewards/extras?msisdn=${encodeURIComponent(state.selectedMsisdn)}`);
-  if (!ok || !data.ok) {
-    cWrap.innerHTML = '<div class="muted small">Could not load rewards.</div>';
-    return;
-  }
-  const myCoupons = data.my_coupons?.coupons || data.my_coupons?.items || [];
-  const allCoupons = data.all_coupons?.coupons || data.all_coupons?.items || [];
-  cWrap.innerHTML =
-    (myCoupons.length
-      ? myCoupons.map((c) => `<div class="pack-row-item"><strong>${esc(c.title || c.code)}</strong><div class="muted small">Code: ${esc(c.code || '—')} · Exp: ${esc(c.expiry || '—')}</div></div>`).join('')
-      : '<div class="muted small">No active coupons claimed.</div>') +
-    (allCoupons.slice(0, 4).map((c) => `<div class="pack-row-item"><strong>${esc(c.title || c.subtitle)}</strong><div class="muted small">${esc(c.description || '')}</div></div>`).join(''));
-
-  const invites = data.refer_and_earn?.invites?.invitations || data.refer_and_earn?.invites?.invites || [];
-  const subs = data.subscriptions?.subscriptions || (Array.isArray(data.subscriptions) ? data.subscriptions : []);
-  rWrap.innerHTML =
-    `<div class="muted small">Referrals: ${invites.length} · Subscriptions: ${subs.length}</div>` +
-    (subs.map((s) => `<div class="pack-row-item">${esc(s.name || s.service_name || JSON.stringify(s))}</div>`).join('') || '<div class="muted small">No active subscriptions.</div>');
-}
-
-document.getElementById('btn-load-rewards').addEventListener('click', loadRewardsExtras);
 
 // ================= MANAGE: SIM FLEET & ADMIN =================
 
@@ -1021,7 +1128,7 @@ async function loadAdminData() {
   const sRes = await apiFetch('/api/admin/settings');
   if (sRes.ok && sRes.data.ok) {
     const s = sRes.data.settings;
-    document.getElementById('set-claim-time').value = s.auto_claim_time || '12:05';
+    document.getElementById('set-claim-time').value = s.auto_claim_time || '12:05 PM';
     document.getElementById('set-sim-limit').value = s.max_sim_limit ?? '4';
     document.getElementById('auto-claim-switch').checked = (s.auto_claim_enabled ?? '0') === '1';
   }
@@ -1076,13 +1183,20 @@ document.getElementById('btn-notif-claim').addEventListener('click', () => {
 });
 
 // Boot
+function updateBstClocks() {
+  const txt = formatBstClock(new Date());
+  const hClock = document.getElementById('bst-clock');
+  const rClock = document.getElementById('rail-bst-clock');
+  if (hClock) hClock.textContent = txt;
+  if (rClock) rClock.textContent = txt;
+}
+updateBstClocks();
+setInterval(updateBstClocks, 1000);
+
 switchTab(state.activeTab, false);
 loadOverview(false).then(() => {
   if (state.activeTab === 'offers') loadProducts(false);
-  if (state.activeTab === 'insight') {
-    loadHistory();
-    loadRewardsExtras();
-  }
+  if (state.activeTab === 'insight') loadHistory();
   if (state.activeTab === 'manage') {
     renderManageDonut();
     loadAdminData();
