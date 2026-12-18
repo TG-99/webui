@@ -1,48 +1,37 @@
-# ⚡ Terix Ryze Telegram Bot
+# Ryze Web Manager
 
-A Telegram automation bot for the Ryze (Banglalink) digital ecosystem - multi-user OTP login,
-automatic daily coin claims, a coin store for data packs, and an admin control hub.
-
-**Made by Terix** · https://t.me/terix_bd · https://t.me/internetfor_al
+A responsive web management console for the Ryze (Banglalink) digital ecosystem — live balance & active packs, multi-SIM OTP login, automatic daily coin claims, coin & balance package store, usage insights, coupons, and MongoDB fleet management.
 
 ## Features
 
-- **OTP login** with a Ryze number (multi-user, multi-SIM, keeps sessions alive)
-- **Web Management Dashboard** (`webui.py`) - live balance & active packs (`/api/v1/balance`), SIM fleet & OTP login, Coin & Main Balance pack purchases, usage/transaction history, coupons, refer-and-earn, and fleet admin controls
-- **Automatic daily claims** at 12:05 BST (configurable) with a fleet report to the admin
-- **Coin Store** - exchange coins for 100MB / 1GB / 2GB / 5GB data packs
-- **Admin hub** - pause/resume, broadcast, SIM limit, auto-claim time, claim-all, telemetry, DB export
-- **MongoDB** storage (`users`, `sim_accounts`, `bot_settings`, `access_whitelist`, `expired_session_alerts`, `daily_claim_records`)
+- **Live Balance & Quotas** (`/api/v1/balance`, `/api/v1/me`) — main balance, loan, internet/minute/SMS quotas, radial donut gauge, and active pack breakdown
+- **Multi-SIM OTP Fleet** — connect/re-login Ryze numbers via OTP, switch SIMs, refresh tokens, and proactive 2-hour rolling session keep-alive
+- **Automatic Daily Claims** — scheduled daily coin, streak & spin-wheel claims at 12:05 BST (configurable) plus 1-tap Fleet Claim-All
+- **Offers & Store** — Coin Exchange store (`100MB / 1GB / 2GB / 5GB` + loyalty offers) and full Balance pack catalog
+- **Insights & Rewards** — usage charts and history (`internet`, `calls`, `sms`, `recharges`, `loyalty-points`), coupons, subscriptions, and refer-and-earn
+- **Light & Dark Mode** — responsive Mobile + Desktop UI with instant theme switching
 
 ## Setup
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
-2. Configure the environment:
+1. Configure environment variables (or `.env`):
 
 ```bash
-export BOT_TOKEN="123456:ABC..."
-export ADMIN_ID="123456789"                                    # your Telegram numeric ID
 export MONGODB_URI="mongodb+srv://user:pass@cluster.mongodb.net"
 export MONGODB_DB="ryze_bot"                                   # optional, defaults to ryze_bot
 export GAMIZE_API_KEY="..."                                    # key for the Gamize rewards API
 export WEB_ADMIN_USER="admin"                                  # web dashboard username
 export WEB_ADMIN_PASSWORD="change-this-strong-password"        # web dashboard password
-export FLASK_SECRET_KEY="random-hex-secret"                    # optional, recommended for production
+export FLASK_SECRET_KEY="random-hex-secret"                    # recommended for production
 export PORT="10000"                                            # web server port
 ```
 
-3. Install and run:
+2. Install and run:
 
 ```bash
 pip install -r requirements.txt
-python3 bot.py          # runs Telegram bot + Web Management UI together
-# OR run the Web Management UI standalone:
 python3 webui.py
+# or with Gunicorn (1 worker so background schedulers run once):
+gunicorn -w 1 --threads 8 -b 0.0.0.0:10000 "webui:create_app(start_daemons=True)"
 ```
 
-Docker: `docker build -t terix-ryze-bot . && docker run -e BOT_TOKEN=... -e MONGODB_URI=... terix-ryze-bot`
-
-## Notes
-
-- `/start` is the only command; everything else is menu buttons.
-- Use responsibly and only with accounts you own or are authorized to manage.
+Docker: `docker build -t ryze-web-manager . && docker run -e MONGODB_URI=... -e WEB_ADMIN_PASSWORD=... ryze-web-manager`

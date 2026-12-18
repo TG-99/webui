@@ -232,7 +232,7 @@ async function loadOverview(forceSync = false) {
 
   document.getElementById('mini-active-sims').textContent = `${data.fleet.active_sims} / ${data.fleet.total_sims}`;
   document.getElementById('mini-fleet-coins').textContent = fmtNum(data.fleet.fleet_coins);
-  document.getElementById('mini-autoclaim').textContent = `${data.fleet.auto_claim_time} BST`;
+  document.getElementById('mini-autoclaim').textContent = (data.fleet.auto_claim_enabled === '1') ? `${data.fleet.auto_claim_time} BST` : 'Disabled';
   document.getElementById('rail-sub').textContent = `${data.fleet.active_sims} Active SIMs`;
 
   const sel = document.getElementById('sim-selector');
@@ -1018,81 +1018,31 @@ document.getElementById('btn-verify-otp').addEventListener('click', async () => 
 });
 
 async function loadAdminData() {
-  const [sRes, wRes] = await Promise.all([apiFetch('/api/admin/settings'), apiFetch('/api/admin/whitelist')]);
+  const sRes = await apiFetch('/api/admin/settings');
   if (sRes.ok && sRes.data.ok) {
     const s = sRes.data.settings;
-    document.getElementById('set-access-mode').value = s.bot_access_mode || 'public';
     document.getElementById('set-claim-time').value = s.auto_claim_time || '12:05';
     document.getElementById('set-sim-limit').value = s.max_sim_limit ?? '4';
-    document.getElementById('set-alerts').value = s.admin_alerts_enabled ?? '1';
-    document.getElementById('set-pause-msg').value = s.pause_custom_message || '';
-    document.getElementById('bot-active-switch').checked = (s.bot_access_mode || 'public') === 'public';
+    document.getElementById('auto-claim-switch').checked = (s.auto_claim_enabled ?? '0') === '1';
   }
-  if (wRes.ok && wRes.data.ok) renderWhitelist(wRes.data.whitelist || []);
 }
 
-document.getElementById('bot-active-switch').addEventListener('change', async (e) => {
-  const mode = e.target.checked ? 'public' : 'paused';
-  document.getElementById('set-access-mode').value = mode;
-  const { ok } = await apiFetch('/api/admin/settings', { method: 'POST', body: JSON.stringify({ bot_access_mode: mode }) });
-  if (ok) toast(`Bot access: ${mode}`);
-});
-
-function renderWhitelist(items) {
-  const wrap = document.getElementById('whitelist-wrap');
-  if (!items.length) {
-    wrap.innerHTML = '<div class="muted small">Whitelist is empty.</div>';
-    return;
-  }
-  wrap.innerHTML = items
-    .map((w) => {
-      const target = w.user_id ? String(w.user_id) : `@${w.username}`;
-      return `
-        <div class="pack-row-item" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-          <div><strong>${esc(target)}</strong><div class="muted small">${esc(w.added_at || '—')}</div></div>
-          <button class="btn btn-danger btn-sm" onclick="removeWhitelist('${esc(target)}')">Remove</button>
-        </div>`;
-    })
-    .join('');
-}
-
-window.removeWhitelist = async (target) => {
-  const { ok } = await apiFetch('/api/admin/whitelist', { method: 'DELETE', body: JSON.stringify({ target }) });
-  if (ok) {
-    toast('Removed from whitelist');
-    loadAdminData();
-  }
-};
-
-document.getElementById('btn-wl-add').addEventListener('click', async () => {
-  const input = document.getElementById('wl-target');
-  const target = input.value.trim();
-  if (!target) return;
-  const { ok, data } = await apiFetch('/api/admin/whitelist', { method: 'POST', body: JSON.stringify({ target }) });
-  if (ok) {
-    input.value = '';
-    toast('Added to whitelist');
-    loadAdminData();
-  } else {
-    toast(data.error || 'Failed to add', 'err');
-  }
+document.getElementById('auto-claim-switch').addEventListener('change', async (e) => {
+  const enabled = e.target.checked ? '1' : '0';
+  const { ok } = await apiFetch('/api/admin/settings', { method: 'POST', body: JSON.stringify({ auto_claim_enabled: enabled }) });
+  if (ok) toast(`Daily Auto-Claim ${e.target.checked ? 'enabled' : 'paused'}`);
 });
 
 document.getElementById('admin-settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const payload = {
-    bot_access_mode: document.getElementById('set-access-mode').value,
+    auto_claim_enabled: document.getElementById('auto-claim-switch').checked ? '1' : '0',
     auto_claim_time: document.getElementById('set-claim-time').value.trim(),
     max_sim_limit: document.getElementById('set-sim-limit').value,
-    admin_alerts_enabled: document.getElementById('set-alerts').value,
-    pause_custom_message: document.getElementById('set-pause-msg').value,
   };
   const { ok, data } = await apiFetch('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) });
   toast(ok ? 'Settings saved' : (data.error || 'Save failed'), ok ? 'info' : 'err');
-  if (ok) {
-    document.getElementById('bot-active-switch').checked = payload.bot_access_mode === 'public';
-    await loadOverview(false);
-  }
+  if (ok) await loadOverview(false);
 });
 
 async function runFleetClaimAll() {

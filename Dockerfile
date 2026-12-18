@@ -9,10 +9,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py ryze_api.py webui.py ./
+COPY ryze_api.py webui.py ./
 COPY templates ./templates
 COPY static ./static
 
 EXPOSE 8080
 
-CMD ["python3", "-u", "bot.py"]
+CMD ["sh", "-c", "gunicorn -w 1 --threads 8 -b 0.0.0.0:${PORT:-8080} 'webui:create_app(start_daemons=True)'"]

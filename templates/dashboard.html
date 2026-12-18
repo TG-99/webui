@@ -384,16 +384,16 @@
             </div>
           </div>
 
-          <!-- Right Col: Usage/Bot Toggle, SIM Fleet & OTP, Admin Settings -->
+          <!-- Right Col: Auto-Claim Toggle, SIM Fleet & OTP, Fleet Scheduler -->
           <div class="stack-md">
             <div class="clean-card">
               <div class="toggle-row-head">
                 <div>
-                  <strong style="font-size:15px;">Bot Automation</strong>
-                  <div class="muted small">Pause or resume Telegram bot access</div>
+                  <strong style="font-size:15px;">Daily Auto-Claim</strong>
+                  <div class="muted small">Automatic daily coins &amp; spin-wheel scheduler</div>
                 </div>
                 <label class="ios-switch">
-                  <input type="checkbox" id="bot-active-switch" checked />
+                  <input type="checkbox" id="auto-claim-switch" />
                   <span class="ios-slider"></span>
                 </label>
               </div>
@@ -430,9 +430,9 @@
               <div id="sims-table-wrap" class="stack-sm"></div>
             </div>
 
-            <!-- Scheduler & Whitelist -->
+            <!-- Fleet Scheduler -->
             <div class="clean-card">
-              <h3 class="section-h" style="font-size:15px;margin-bottom:10px;">Fleet Scheduler &amp; Whitelist</h3>
+              <h3 class="section-h" style="font-size:15px;margin-bottom:10px;">Fleet Scheduler</h3>
               <form id="admin-settings-form" class="stack-sm">
                 <div class="two-col-tight">
                   <div class="field">
@@ -444,35 +444,8 @@
                     <input id="set-sim-limit" type="number" min="0" max="50" />
                   </div>
                 </div>
-                <div class="two-col-tight">
-                  <div class="field">
-                    <label for="set-access-mode">Bot Mode</label>
-                    <select id="set-access-mode">
-                      <option value="public">Public (Active)</option>
-                      <option value="paused">Paused</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="set-alerts">Admin Alerts</label>
-                    <select id="set-alerts">
-                      <option value="1">Enabled</option>
-                      <option value="0">Disabled</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="set-pause-msg">Pause Message</label>
-                  <textarea id="set-pause-msg" rows="2"></textarea>
-                </div>
                 <button type="submit" class="btn btn-primary btn-sm">Save Settings</button>
               </form>
-
-              <div class="divider-line"></div>
-              <div class="action-row" style="margin-bottom:8px;">
-                <input id="wl-target" type="text" placeholder="Telegram ID or @username" style="flex:1" />
-                <button id="btn-wl-add" class="btn btn-soft btn-sm">Add</button>
-              </div>
-              <div id="whitelist-wrap" class="stack-sm"></div>
             </div>
 
             <button id="btn-logout-mobile" class="btn btn-danger btn-full mobile-only">Sign Out</button>

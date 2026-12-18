@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Flask Web Management UI & REST API for the Ryze ecosystem.
+"""Ryze Web Management App & REST API.
 
-Can be mounted directly inside bot.py (sharing MongoDB collections and lock)
-or run standalone via `python3 webui.py` / `gunicorn "webui:create_app()"`.
+Run locally with `python3 webui.py` or in production with
+`gunicorn -w 1 --threads 8 "webui:create_app(start_daemons=True)"`.
 """
 
 import hmac
@@ -78,10 +78,12 @@ _mongo_client = None
 _mongo_db = None
 _users_col = None
 _bot_settings_col = None
-_access_whitelist_col = None
 _sim_accounts_col = None
 _expired_session_alerts_col = None
 _daily_claim_records_col = None
+
+_daemons_lock = threading.Lock()
+_daemons_started = False
 
 _pending_otp_lock = threading.Lock()
 _pending_otp_sessions = {}
@@ -119,26 +121,23 @@ def get_flask_secret_key():
 
 
 def _get_default_owner_id():
-    raw = [x.strip() for x in os.environ.get("ADMIN_ID", "").split(",") if x.strip().isdigit()]
-    return int(raw[0]) if raw else 1
+    return 1
 
 
 def inject_db_collections(
     mongo_db=None,
     users_col=None,
     bot_settings_col=None,
-    access_whitelist_col=None,
     sim_accounts_col=None,
     expired_session_alerts_col=None,
     daily_claim_records_col=None,
     lock=None,
 ):
-    global _mongo_db, _users_col, _bot_settings_col, _access_whitelist_col
+    global _mongo_db, _users_col, _bot_settings_col
     global _sim_accounts_col, _expired_session_alerts_col, _daily_claim_records_col, _db_lock
     _mongo_db = mongo_db
     _users_col = users_col
     _bot_settings_col = bot_settings_col
-    _access_whitelist_col = access_whitelist_col
     _sim_accounts_col = sim_accounts_col
     _expired_session_alerts_col = expired_session_alerts_col
     _daily_claim_records_col = daily_claim_records_col
@@ -148,7 +147,7 @@ def inject_db_collections(
 
 def init_standalone_db():
     global _mongo_client, _mongo_db
-    global _users_col, _bot_settings_col, _access_whitelist_col
+    global _users_col, _bot_settings_col
     global _sim_accounts_col, _expired_session_alerts_col, _daily_claim_records_col
 
     if _users_col is not None:
@@ -168,15 +167,12 @@ def init_standalone_db():
     _mongo_db = _mongo_client.get_default_database(default=db_name)
     _users_col = _mongo_db["users"]
     _bot_settings_col = _mongo_db["bot_settings"]
-    _access_whitelist_col = _mongo_db["access_whitelist"]
     _sim_accounts_col = _mongo_db["sim_accounts"]
     _expired_session_alerts_col = _mongo_db["expired_session_alerts"]
     _daily_claim_records_col = _mongo_db["daily_claim_records"]
 
     _users_col.create_index([("user_id", ASCENDING)], unique=True)
     _bot_settings_col.create_index([("key", ASCENDING)], unique=True)
-    _access_whitelist_col.create_index([("user_id", ASCENDING)])
-    _access_whitelist_col.create_index([("username", ASCENDING)])
     _sim_accounts_col.create_index([("msisdn", ASCENDING)], unique=True)
     _sim_accounts_col.create_index([("user_id", ASCENDING)])
     _expired_session_alerts_col.create_index([("user_id", ASCENDING), ("msisdn", ASCENDING)], unique=True)
@@ -379,7 +375,7 @@ def _add_or_update_sim(user_id, msisdn, access_token, refresh_token, expires_at=
                     "expires_at": expires_at,
                     "device_id": device_id or str(uuid.uuid4()),
                     "otp_token": otp_token,
-                    "auto_claim": 1,
+                    "auto_claim": 0,
                     "claim_times": "00:00,12:00",
                     "streak_days": 0,
                     "total_claimed": 0,
@@ -500,7 +496,7 @@ def _get_all_sims_raw():
                 "created_at": s.get("created_at") or u.get("login_date") or "",
                 "first_name": u.get("first_name"),
                 "username": u.get("username"),
-                "auto_claim": u.get("auto_claim") if u.get("auto_claim") is not None else 1,
+                "auto_claim": u.get("auto_claim") if u.get("auto_claim") is not None else 0,
             }
         )
 
@@ -528,7 +524,7 @@ def _get_all_sims_raw():
                 "created_at": u.get("login_date") or "",
                 "first_name": u.get("first_name"),
                 "username": u.get("username"),
-                "auto_claim": u.get("auto_claim") if u.get("auto_claim") is not None else 1,
+                "auto_claim": u.get("auto_claim") if u.get("auto_claim") is not None else 0,
             }
         )
     return rows
@@ -554,7 +550,7 @@ def _sanitize_sim(sim):
         "last_auto_claim": sim.get("last_auto_claim") or "",
         "created_at": sim.get("created_at") or "",
         "owner_name": sim.get("first_name") or sim.get("username") or str(sim.get("user_id") or ""),
-        "auto_claim": bool(sim.get("auto_claim", 1)),
+        "auto_claim": bool(sim.get("auto_claim", 0)),
     }
 
 
@@ -828,8 +824,8 @@ def api_overview():
                 "inactive_sims": expired_count,
                 "fleet_coins": fleet_coins,
                 "total_harvested": total_harvested,
+                "auto_claim_enabled": _get_setting("auto_claim_enabled", "0"),
                 "auto_claim_time": _get_setting("auto_claim_time", "12:05"),
-                "bot_access_mode": _get_setting("bot_access_mode", "public"),
                 "max_sim_limit": _get_setting("max_sim_limit", "4"),
                 "bst_now": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
             },
@@ -1320,9 +1316,7 @@ def api_rewards_extras():
 
 # ================= ADMIN FLEET & SETTINGS =================
 
-@web_bp.route("/api/admin/claim-all", methods=["POST"])
-@require_auth(api_mode=True, check_csrf=True)
-def api_admin_claim_all():
+def _run_fleet_claim_all(trigger_label="Fleet WebUI"):
     rows = [r for r in _get_all_sims_raw() if r.get("access_token") and r.get("session_status") == "active"]
     results = []
     total_gained = 0
@@ -1367,7 +1361,7 @@ def api_admin_claim_all():
             gained,
             msisdn=msisdn,
             current_coins=coins_now,
-            last_auto_claim=f"Fleet WebUI ({now_bst})",
+            last_auto_claim=f"{trigger_label} ({now_bst})",
         )
         _mark_msisdn_claimed_today(msisdn, coins_gained=gained, last_balance=coins_now)
         claimed_count += 1
@@ -1383,19 +1377,23 @@ def api_admin_claim_all():
         )
         time.sleep(0.5)
 
-    return jsonify(
-        {
-            "ok": True,
-            "summary": {
-                "total": len(rows),
-                "claimed": claimed_count,
-                "skipped": skipped_count,
-                "failed": failed_count,
-                "total_gained": total_gained,
-            },
-            "results": results,
-        }
-    )
+    return {
+        "summary": {
+            "total": len(rows),
+            "claimed": claimed_count,
+            "skipped": skipped_count,
+            "failed": failed_count,
+            "total_gained": total_gained,
+        },
+        "results": results,
+    }
+
+
+@web_bp.route("/api/admin/claim-all", methods=["POST"])
+@require_auth(api_mode=True, check_csrf=True)
+def api_admin_claim_all():
+    report = _run_fleet_claim_all(trigger_label="Fleet WebUI")
+    return jsonify({"ok": True, **report})
 
 
 @web_bp.route("/api/admin/settings", methods=["GET", "POST"])
@@ -1406,18 +1404,17 @@ def api_admin_settings():
             {
                 "ok": True,
                 "settings": {
-                    "bot_access_mode": _get_setting("bot_access_mode", "public"),
+                    "auto_claim_enabled": _get_setting("auto_claim_enabled", "0"),
                     "auto_claim_time": _get_setting("auto_claim_time", "12:05"),
                     "max_sim_limit": _get_setting("max_sim_limit", "4"),
-                    "admin_alerts_enabled": _get_setting("admin_alerts_enabled", "1"),
-                    "pause_custom_message": _get_setting("pause_custom_message", ""),
                 },
             }
         )
 
     data = request.get_json(silent=True) or {}
-    if "bot_access_mode" in data and data["bot_access_mode"] in ("public", "paused"):
-        _set_setting("bot_access_mode", data["bot_access_mode"])
+    if "auto_claim_enabled" in data:
+        val = "1" if str(data["auto_claim_enabled"]).lower() in ("1", "true", "yes", "on") else "0"
+        _set_setting("auto_claim_enabled", val)
     if "auto_claim_time" in data:
         t_val = str(data["auto_claim_time"]).strip()
         if len(t_val) == 5 and t_val[2] == ":" and t_val[:2].isdigit() and t_val[3:].isdigit():
@@ -1430,52 +1427,8 @@ def api_admin_settings():
             _set_setting("max_sim_limit", str(lim))
         except Exception:
             pass
-    if "admin_alerts_enabled" in data:
-        _set_setting("admin_alerts_enabled", "1" if str(data["admin_alerts_enabled"]) in ("1", "true", "True") else "0")
-    if "pause_custom_message" in data:
-        _set_setting("pause_custom_message", str(data["pause_custom_message"]))
 
     return jsonify({"ok": True, "message": "Settings updated."})
-
-
-@web_bp.route("/api/admin/whitelist", methods=["GET", "POST", "DELETE"])
-@require_auth(api_mode=True, check_csrf=True)
-def api_admin_whitelist():
-    _ensure_db()
-    if request.method == "GET":
-        with _db_lock:
-            items = list(_access_whitelist_col.find({}, {"_id": 0}).sort("_id", ASCENDING))
-        return jsonify({"ok": True, "whitelist": items})
-
-    data = request.get_json(silent=True) or {}
-    target = str(data.get("target", "")).strip()
-    if not target:
-        return jsonify({"ok": False, "error": "Target user ID or @username is required."}), 400
-
-    if request.method == "POST":
-        now_str = datetime.now(BST).strftime("%Y-%m-%d %I:%M %p BST")
-        with _db_lock:
-            if target.isdigit():
-                uid = int(target)
-                if not _access_whitelist_col.find_one({"user_id": uid}, {"_id": 1}):
-                    _access_whitelist_col.insert_one(
-                        {"user_id": uid, "username": None, "added_by": _get_default_owner_id(), "added_at": now_str}
-                    )
-            else:
-                uname = target.lstrip("@").lower()
-                if not _access_whitelist_col.find_one({"username": uname}, {"_id": 1}):
-                    _access_whitelist_col.insert_one(
-                        {"user_id": 0, "username": uname, "added_by": _get_default_owner_id(), "added_at": now_str}
-                    )
-        return jsonify({"ok": True})
-
-    # DELETE
-    with _db_lock:
-        if target.isdigit():
-            _access_whitelist_col.delete_many({"user_id": int(target)})
-        else:
-            _access_whitelist_col.delete_many({"username": target.lstrip("@").lower()})
-    return jsonify({"ok": True})
 
 
 @web_bp.route("/api/admin/export")
@@ -1491,7 +1444,6 @@ def api_admin_export():
             for doc in _bot_settings_col.find({}, {"_id": 0, "key": 1, "value": 1})
             if "key" in doc
         }
-        all_whitelist = list(_access_whitelist_col.find({}, {"_id": 0}).sort("_id", ASCENDING))
 
     if not include_tokens:
         for row in all_users + all_sims:
@@ -1503,8 +1455,7 @@ def api_admin_export():
         "exported_at": datetime.now(BST).strftime("%Y-%m-%d %I:%M:%S %p BST"),
         "users": {str(u["user_id"]): u for u in all_users if "user_id" in u},
         "sim_accounts": all_sims,
-        "bot_settings": all_settings,
-        "access_whitelist": all_whitelist,
+        "settings": all_settings,
     }
     raw = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
     return Response(
@@ -1514,9 +1465,97 @@ def api_admin_export():
     )
 
 
+# ================= BACKGROUND DAEMONS =================
+
+def background_autoclaim_daemon():
+    time.sleep(20)
+    last_executed_key = ""
+    try:
+        last_executed_key = _get_setting("last_fleet_autoclaim_run", "")
+    except Exception:
+        pass
+
+    while True:
+        try:
+            enabled = _get_setting("auto_claim_enabled", "0")
+            if enabled == "1":
+                now_bst = datetime.now(BST)
+                cur_time_str = now_bst.strftime("%H:%M")
+                cur_date_str = now_bst.strftime("%Y-%m-%d")
+                scheduled_time = _get_setting("auto_claim_time", "12:05")
+                run_key = f"{cur_date_str} {scheduled_time}"
+                if cur_time_str == scheduled_time and last_executed_key != run_key:
+                    last_executed_key = run_key
+                    _set_setting("last_fleet_autoclaim_run", run_key)
+                    print(f"[AutoClaim] Running scheduled {scheduled_time} BST fleet claim...")
+                    res = _run_fleet_claim_all(trigger_label=f"Auto-Claim ({scheduled_time} BST)")
+                    print(f"[AutoClaim] Finished: {res['summary']}")
+        except Exception as e:
+            print("[AutoClaim] Scheduler error:", e)
+        time.sleep(25)
+
+
+def ryze_session_keepalive_daemon():
+    time.sleep(30)
+    print("[KeepAlive] Proactive Ryze session refresh daemon started (every 2h).")
+    cbs = _api_callbacks()
+    while True:
+        try:
+            rows = [r for r in _get_all_sims_raw() if r.get("access_token") and r.get("session_status") == "active"]
+            for sim in rows:
+                msisdn = sim.get("msisdn")
+                try:
+                    if sim.get("refresh_token"):
+                        ref_res = ryze_api.api_refresh_token(sim, persist=True, on_refresh=cbs["on_refresh"])
+                        if ryze_api.is_auth_error(ref_res):
+                            _invalidate_expired_session(sim, status="expired")
+                            continue
+                    l_res = ryze_api.api_get_loyalty_profile(sim, **cbs)
+                    if ryze_api.is_auth_error(l_res):
+                        _invalidate_expired_session(sim, status="expired")
+                    elif isinstance(l_res, dict) and l_res.get("status") == "success" and isinstance(l_res.get("data"), dict):
+                        pts = l_res["data"].get("available_point")
+                        if pts is not None:
+                            _sync_sim_coins(sim.get("user_id"), msisdn, pts)
+                    time.sleep(2)
+                except Exception as e:
+                    print(f"[KeepAlive] Error refreshing {msisdn}:", e)
+        except Exception as e:
+            print("[KeepAlive] Daemon error:", e)
+        time.sleep(2 * 3600)
+
+
+def keep_alive_worker():
+    import requests
+
+    time.sleep(30)
+    while True:
+        target_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+        if not target_url and os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip():
+            target_url = f"https://{os.environ['RENDER_EXTERNAL_HOSTNAME'].strip()}"
+        if target_url:
+            try:
+                requests.get(f"{target_url.rstrip('/')}/health", timeout=12)
+            except Exception:
+                pass
+        time.sleep(480)
+
+
+def start_background_daemons():
+    global _daemons_started
+    with _daemons_lock:
+        if _daemons_started:
+            return
+        _daemons_started = True
+    threading.Thread(target=background_autoclaim_daemon, daemon=True).start()
+    threading.Thread(target=ryze_session_keepalive_daemon, daemon=True).start()
+    if os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+        threading.Thread(target=keep_alive_worker, daemon=True).start()
+
+
 # ================= STANDALONE APP FACTORY =================
 
-def create_app():
+def create_app(start_daemons=False):
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.secret_key = get_flask_secret_key()
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -1533,11 +1572,13 @@ def create_app():
         except Exception as e:
             print(f"[WebUI] MongoDB startup warning: {e}")
     _get_web_credentials()
+    if start_daemons and os.environ.get("MONGODB_URI", "").strip():
+        start_background_daemons()
     return app
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
-    standalone_app = create_app()
-    print(f"[*] Starting standalone Ryze Web Management App on http://0.0.0.0:{port}")
+    standalone_app = create_app(start_daemons=True)
+    print(f"[*] Starting Ryze Web Management App on http://0.0.0.0:{port}")
     standalone_app.run(host="0.0.0.0", port=port)
