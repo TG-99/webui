@@ -3,6 +3,7 @@ import os
 import asyncio
 import datetime
 import time
+import math
 import logging
 import json
 import gc
@@ -201,17 +202,142 @@ def toggle_target_active(target_id: str, active: int):
     except Exception as e:
         logger.error(f"Error toggling active status: {e}")
 
+COOLDOWN_CYCLE_SECONDS = 8 * 3600  # 8-hour countdown after machine_cooldown ends
+COOLDOWN_MAX_BODY_BYTES = 8192     # Cap body read to avoid buffering large responses into RAM
+_ISO_TS_REGEX = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
+
+def is_instabox_url(url: str) -> bool:
+    """Return True if url is an https://*instabox.tech link."""
+    if not url:
+        return False
+    try:
+        parsed = urlsplit(url.strip())
+        if parsed.scheme.lower() != "https":
+            return False
+        host = (parsed.hostname or "").lower()
+        return host == "instabox.tech" or host.endswith(".instabox.tech")
+    except Exception:
+        return False
+
+def _parse_iso_dhaka(ts_str: Optional[str]) -> Optional[datetime.datetime]:
+    """Parse an ISO-8601 timestamp string into a timezone-aware Dhaka datetime."""
+    if not ts_str or not isinstance(ts_str, str):
+        return None
+    try:
+        normalized = ts_str.strip()
+        if normalized.endswith("Z"):
+            normalized = normalized[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=DHAKA_TZ)
+        return dt.astimezone(DHAKA_TZ)
+    except Exception:
+        return None
+
+def parse_instabox_cooldown(raw_bytes: bytes, now: Optional[datetime.datetime] = None) -> Optional[Dict[str, Any]]:
+    """
+    Parse an Instabox machine_cooldown JSON error payload.
+    Returns dict with retry_after_seconds, message, and cooldown_until (datetime) if matched, else None.
+    """
+    if not raw_bytes:
+        return None
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8", errors="ignore"))
+    except Exception:
+        return None
+
+    if not isinstance(payload, dict):
+        return None
+    err = payload.get("error")
+    if not isinstance(err, dict) or err.get("code") != "machine_cooldown":
+        return None
+
+    now = now or datetime.datetime.now(DHAKA_TZ)
+    message = str(err.get("message") or "Machine is cooling down")
+    retry_seconds: Optional[int] = None
+
+    raw_retry = err.get("retryAfterSeconds")
+    if raw_retry is not None and not isinstance(raw_retry, bool):
+        try:
+            val = float(raw_retry)
+            if math.isfinite(val) and val > 0:
+                retry_seconds = int(math.ceil(val))
+        except (TypeError, ValueError):
+            retry_seconds = None
+
+    cooldown_until: Optional[datetime.datetime] = None
+    if retry_seconds is not None:
+        cooldown_until = now + datetime.timedelta(seconds=retry_seconds)
+    else:
+        match = _ISO_TS_REGEX.search(message)
+        if match:
+            parsed_until = _parse_iso_dhaka(match.group(0))
+            if parsed_until and parsed_until > now:
+                cooldown_until = parsed_until
+                retry_seconds = int(math.ceil((parsed_until - now).total_seconds()))
+
+    if cooldown_until is None or retry_seconds is None or retry_seconds <= 0:
+        return None
+
+    return {
+        "retry_after_seconds": retry_seconds,
+        "message": message,
+        "cooldown_until": cooldown_until
+    }
+
+def sync_expired_cooldown(target: Dict[str, Any], now: Optional[datetime.datetime] = None) -> bool:
+    """
+    If a target's machine_cooldown period has elapsed, transition it to the 8-hour next-cooldown countdown.
+    Updates both MongoDB and the passed target dict. Returns True if a transition occurred.
+    """
+    cooldown_until = _parse_iso_dhaka(target.get("cooldown_until"))
+    if not cooldown_until:
+        return False
+
+    now = now or datetime.datetime.now(DHAKA_TZ)
+    if now < cooldown_until:
+        return False
+
+    next_cooldown_at = cooldown_until + datetime.timedelta(seconds=COOLDOWN_CYCLE_SECONDS)
+    updates = {
+        "cooldown_until": None,
+        "cooldown_started_at": cooldown_until.isoformat(),
+        "cooldown_duration_seconds": COOLDOWN_CYCLE_SECONDS,
+        "cooldown_message": None,
+        "next_cooldown_at": next_cooldown_at.isoformat(),
+    }
+    try:
+        db.targets.update_one(
+            {"_id": ObjectId(target["id"])},
+            {"$set": updates}
+        )
+    except Exception as e:
+        logger.error(f"Error transitioning expired cooldown for target {target.get('id')}: {e}")
+
+    target.update(updates)
+    return True
+
 def update_target_details(target_id: str, name: str, url: str, interval: int, order: Optional[int] = None):
     """Updates target name, url, check interval, and order."""
     try:
+        clean_url = url.strip()
         update_fields = {
             "name": name.strip(),
-            "url": url.strip(),
+            "url": clean_url,
             "interval": interval
         }
+        update_op: Dict[str, Any] = {"$set": update_fields}
+        if not is_instabox_url(clean_url):
+            update_op["$unset"] = {
+                "cooldown_until": "",
+                "cooldown_started_at": "",
+                "cooldown_duration_seconds": "",
+                "cooldown_message": "",
+                "next_cooldown_at": "",
+            }
         db.targets.update_one(
             {"_id": ObjectId(target_id)},
-            {"$set": update_fields}
+            update_op
         )
         if order is not None:
             _reindex_targets(prioritized_id=target_id, desired_order=order)
@@ -235,21 +361,67 @@ def get_active_targets():
     targets = db.targets.find({"active": 1}).sort([("order", 1), ("created_at", DESCENDING)])
     return [serialize_doc(t) for t in targets]
 
-def update_target_ping_status(target_id: str, status: str, response_time: int, status_code: int):
-    """Updates target metrics on pinger success/failure."""
+def update_target_ping_status(
+    target_id: str,
+    status: str,
+    response_time: int,
+    status_code: int,
+    cooldown_info: Optional[Dict[str, Any]] = None,
+    existing_target: Optional[Dict[str, Any]] = None
+):
+    """Updates target metrics on pinger success/failure, including Instabox cooldown state transitions."""
     try:
-        last_pinged_at = datetime.datetime.now(DHAKA_TZ).isoformat()
+        now = datetime.datetime.now(DHAKA_TZ)
+        last_pinged_at = now.isoformat()
+        set_fields: Dict[str, Any] = {
+            "status": status,
+            "last_pinged_at": last_pinged_at,
+            "last_response_time": response_time,
+            "last_status_code": status_code
+        }
+
+        if cooldown_info:
+            new_until: datetime.datetime = cooldown_info["cooldown_until"]
+            new_retry: int = cooldown_info["retry_after_seconds"]
+            existing_until = _parse_iso_dhaka(existing_target.get("cooldown_until")) if existing_target else None
+            same_window = (
+                existing_until is not None
+                and abs((new_until - existing_until).total_seconds()) <= 120
+                and existing_target.get("cooldown_started_at")
+                and existing_target.get("cooldown_duration_seconds")
+            )
+            if same_window:
+                set_fields["cooldown_started_at"] = existing_target["cooldown_started_at"]
+                set_fields["cooldown_duration_seconds"] = existing_target["cooldown_duration_seconds"]
+            else:
+                set_fields["cooldown_started_at"] = last_pinged_at
+                set_fields["cooldown_duration_seconds"] = new_retry
+            set_fields["cooldown_until"] = new_until.isoformat()
+            set_fields["cooldown_message"] = cooldown_info["message"]
+            set_fields["next_cooldown_at"] = None
+        elif existing_target and existing_target.get("cooldown_until"):
+            if status == "UP":
+                # Machine responded normally before or at cooldown end; start the 8-hour countdown now
+                next_cooldown_at = now + datetime.timedelta(seconds=COOLDOWN_CYCLE_SECONDS)
+                set_fields["cooldown_until"] = None
+                set_fields["cooldown_started_at"] = last_pinged_at
+                set_fields["cooldown_duration_seconds"] = COOLDOWN_CYCLE_SECONDS
+                set_fields["cooldown_message"] = None
+                set_fields["next_cooldown_at"] = next_cooldown_at.isoformat()
+            else:
+                # Transient non-cooldown error during an active cooldown: leave existing timer untouched
+                existing_until = _parse_iso_dhaka(existing_target.get("cooldown_until"))
+                if existing_until and now < existing_until:
+                    set_fields["status"] = "COOLDOWN"
+
         db.targets.update_one(
             {"_id": ObjectId(target_id)},
-            {"$set": {
-                "status": status,
-                "last_pinged_at": last_pinged_at,
-                "last_response_time": response_time,
-                "last_status_code": status_code
-            }}
+            {"$set": set_fields}
         )
+        return set_fields
     except Exception as e:
         logger.error(f"Error updating target ping status: {e}")
+        return {}
 
 def insert_ping_log(target_id: str, status: str, response_time: int, status_code: int, error_message: str = None):
     """Inserts a ping response execution log entry and caps logs globally to the last 100 without loading ID arrays into RAM."""
@@ -373,6 +545,8 @@ async def perform_ping(target_id: str, url: str) -> Dict[str, Any]:
     """
     Performs an async GET ping request to the specified URL.
     Uses streaming to read only headers and status code without buffering response body into RAM.
+    For https://*instabox.tech targets, reads a small bounded snippet (<= 8 KB) when JSON or error
+    responses are returned to detect machine_cooldown payloads.
     """
     headers = {
         "User-Agent": "KeepAliveManager/1.0 (Web-Keep-Alive-Scheduler; https://github.com/google-deepmind/antigravity)",
@@ -385,7 +559,9 @@ async def perform_ping(target_id: str, url: str) -> Dict[str, Any]:
     response_time_ms = 0
     status_code = 0
     error_msg = None
+    cooldown_info = None
     client_instance = get_http_client()
+    instabox_target = is_instabox_url(url)
     
     try:
         # Stream GET to read status code without downloading response body
@@ -393,8 +569,25 @@ async def perform_ping(target_id: str, url: str) -> Dict[str, Any]:
             elapsed = time.perf_counter() - start_time
             response_time_ms = int(elapsed * 1000)
             status_code = response.status_code
-            
-            if response_code_is_healthy(status_code):
+
+            if instabox_target:
+                content_type = (response.headers.get("content-type") or "").lower()
+                if "json" in content_type or status_code >= 400 or not content_type:
+                    body_buf = bytearray()
+                    truncated = False
+                    async for chunk in response.aiter_bytes():
+                        remaining = COOLDOWN_MAX_BODY_BYTES - len(body_buf)
+                        if len(chunk) > remaining:
+                            truncated = True
+                            break
+                        body_buf.extend(chunk)
+                    if not truncated and body_buf:
+                        cooldown_info = parse_instabox_cooldown(bytes(body_buf))
+
+            if cooldown_info:
+                status = "COOLDOWN"
+                error_msg = cooldown_info["message"]
+            elif response_code_is_healthy(status_code):
                 status = "UP"
             else:
                 status = "DOWN"
@@ -424,7 +617,8 @@ async def perform_ping(target_id: str, url: str) -> Dict[str, Any]:
         "status": status,
         "response_time_ms": response_time_ms,
         "status_code": status_code,
-        "error_message": error_msg
+        "error_message": error_msg,
+        "cooldown_info": cooldown_info
     }
 
 async def ping_and_log_target(target: Dict[str, Any]):
@@ -440,7 +634,9 @@ async def ping_and_log_target(target: Dict[str, Any]):
         target_id=target_id,
         status=result["status"],
         response_time=result["response_time_ms"],
-        status_code=result["status_code"]
+        status_code=result["status_code"],
+        cooldown_info=result.get("cooldown_info"),
+        existing_target=target
     )
     
     insert_ping_log(
@@ -451,7 +647,13 @@ async def ping_and_log_target(target: Dict[str, Any]):
         error_message=result["error_message"]
     )
     
-    if result["status"] == "DOWN":
+    if result["status"] == "COOLDOWN":
+        cd = result.get("cooldown_info") or {}
+        logger.info(
+            f"Target '{name}' ({url}) is in machine_cooldown for {cd.get('retry_after_seconds')}s "
+            f"(until {cd.get('cooldown_until').isoformat() if cd.get('cooldown_until') else 'unknown'})."
+        )
+    elif result["status"] == "DOWN":
         logger.warning(f"Target '{name}' ({url}) is DOWN! Code: {result['status_code']}, Error: {result['error_message']}")
     else:
         logger.info(f"Target '{name}' ping OK. Status: {result['status']}, Time: {result['response_time_ms']}ms, Code: {result['status_code']}")
@@ -474,22 +676,27 @@ async def scheduler_loop():
             ping_tasks = []
             for target in active_targets:
                 should_ping = False
-                last_pinged_str = target.get("last_pinged_at")
-                interval_minutes = target.get("interval", 10)
-                
-                if not last_pinged_str:
+                cooldown_until = _parse_iso_dhaka(target.get("cooldown_until"))
+
+                if cooldown_until:
+                    if now < cooldown_until:
+                        # Still cooling down; wait until cooldown completes
+                        continue
+                    # Cooldown just expired -> start 8-hour countdown and ping immediately
+                    sync_expired_cooldown(target, now)
                     should_ping = True
                 else:
-                    try:
-                        last_pinged = datetime.datetime.fromisoformat(last_pinged_str)
-                        # If stored timestamp is naive (old data), assume Dhaka time
-                        if last_pinged.tzinfo is None:
-                            last_pinged = last_pinged.replace(tzinfo=DHAKA_TZ)
-                        time_delta = now - last_pinged
-                        if time_delta.total_seconds() >= (interval_minutes * 60):
-                            should_ping = True
-                    except ValueError:
+                    last_pinged_str = target.get("last_pinged_at")
+                    interval_minutes = target.get("interval", 10)
+                    
+                    if not last_pinged_str:
                         should_ping = True
+                    else:
+                        last_pinged = _parse_iso_dhaka(last_pinged_str)
+                        if last_pinged is None:
+                            should_ping = True
+                        elif (now - last_pinged).total_seconds() >= (interval_minutes * 60):
+                            should_ping = True
                 
                 if should_ping:
                     ping_tasks.append(ping_and_log_target(target))
@@ -610,7 +817,12 @@ class TargetToggle(BaseModel):
 def api_get_targets():
     """Fetch all configured keep-alive targets."""
     try:
-        return get_all_targets()
+        targets = get_all_targets()
+        now = datetime.datetime.now(DHAKA_TZ)
+        for target in targets:
+            if target.get("cooldown_until"):
+                sync_expired_cooldown(target, now)
+        return targets
     except Exception as e:
         logger.error(f"Error fetching targets: {e}")
         raise HTTPException(status_code=500, detail="Internal server error fetching targets")
@@ -710,11 +922,13 @@ async def api_trigger_ping(target_id: str):
     try:
         result = await perform_ping(target_id, target["url"])
         
-        update_target_ping_status(
+        updated = update_target_ping_status(
             target_id=target_id,
             status=result["status"],
             response_time=result["response_time_ms"],
-            status_code=result["status_code"]
+            status_code=result["status_code"],
+            cooldown_info=result.get("cooldown_info"),
+            existing_target=target
         )
         
         insert_ping_log(
@@ -725,12 +939,16 @@ async def api_trigger_ping(target_id: str):
             error_message=result["error_message"]
         )
         
+        cooldown_info = result.get("cooldown_info")
         return {
             "success": True,
-            "status": result["status"],
+            "status": updated.get("status", result["status"]),
             "response_time_ms": result["response_time_ms"],
             "status_code": result["status_code"],
-            "error_message": result["error_message"]
+            "error_message": result["error_message"],
+            "retry_after_seconds": cooldown_info["retry_after_seconds"] if cooldown_info else None,
+            "cooldown_until": updated.get("cooldown_until"),
+            "next_cooldown_at": updated.get("next_cooldown_at")
         }
     except Exception as e:
         logger.error(f"Error during manual target ping: {e}")

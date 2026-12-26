@@ -9,6 +9,10 @@ let appStats = {};
 let currentFilter = 'all';
 let editMode = false;
 let pollingInterval = null;
+let cooldownTickerInterval = null;
+let cooldownExpiryRefreshTimer = null;
+const triggeredCooldownExpiries = new Set();
+const COOLDOWN_CYCLE_MS = 8 * 60 * 60 * 1000;
 let reorderSeq = 0;
 let reorderChain = Promise.resolve();
 
@@ -104,6 +108,9 @@ document.addEventListener('DOMContentLoaded', () => {
         loadDashboardData();
         pollingInterval = setInterval(loadDashboardData, 30000);
       }
+      if (!cooldownTickerInterval) {
+        cooldownTickerInterval = setInterval(updateCooldownTimers, 1000);
+      }
     } else {
       aliveTabContent.style.display = 'none';
       dbTabContent.style.display = 'block';
@@ -112,6 +119,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (pollingInterval) {
         clearInterval(pollingInterval);
         pollingInterval = null;
+      }
+      if (cooldownTickerInterval) {
+        clearInterval(cooldownTickerInterval);
+        cooldownTickerInterval = null;
+      }
+      if (cooldownExpiryRefreshTimer) {
+        clearTimeout(cooldownExpiryRefreshTimer);
+        cooldownExpiryRefreshTimer = null;
       }
 
       // Lazy initialize the DB Explorer IIFE if not already initialized
@@ -311,8 +326,185 @@ function renderTargetsGrid() {
   });
   grid.appendChild(fragment);
 
+  // Sync live cooldown timer displays immediately
+  updateCooldownTimers();
+
   // Fetch sparkline data after DOM is stable
   sparklineIds.forEach(id => fetchLogsAndRenderSparkline(id));
+}
+
+function isInstaboxUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'instabox.tech' || host.endsWith('.instabox.tech');
+  } catch (e) {
+    return false;
+  }
+}
+
+function formatCountdownHMS(totalSeconds) {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  return [hrs, mins, secs].map(v => String(v).padStart(2, '0')).join(':');
+}
+
+function formatDurationCompact(totalSeconds) {
+  if (!totalSeconds || totalSeconds <= 0) return '0s';
+  const clamped = Math.ceil(totalSeconds);
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  const parts = [];
+  if (hrs > 0) parts.push(`${hrs}h`);
+  if (mins > 0) parts.push(`${mins}m`);
+  if (secs > 0 && hrs === 0) parts.push(`${secs}s`);
+  return parts.join(' ') || '0s';
+}
+
+function getTargetTimerState(target, nowMs = Date.now()) {
+  if (!target || !isInstaboxUrl(target.url)) return null;
+
+  const cooldownUntilMs = target.cooldown_until ? new Date(target.cooldown_until).getTime() : NaN;
+  const nextCooldownAtMs = target.next_cooldown_at ? new Date(target.next_cooldown_at).getTime() : NaN;
+  const startedAtMs = target.cooldown_started_at ? new Date(target.cooldown_started_at).getTime() : NaN;
+
+  if (!Number.isNaN(cooldownUntilMs)) {
+    if (nowMs < cooldownUntilMs) {
+      const remainingSec = Math.max(0, Math.ceil((cooldownUntilMs - nowMs) / 1000));
+      const fallbackDurationMs = (target.cooldown_duration_seconds || remainingSec) * 1000;
+      const totalMs = !Number.isNaN(startedAtMs) && cooldownUntilMs > startedAtMs
+        ? cooldownUntilMs - startedAtMs
+        : fallbackDurationMs;
+      const elapsedMs = Math.max(0, totalMs - (cooldownUntilMs - nowMs));
+      const progressPct = totalMs > 0 ? Math.min(100, Math.max(0, (elapsedMs / totalMs) * 100)) : 0;
+
+      return {
+        phase: 'cooldown',
+        targetMs: cooldownUntilMs,
+        remainingSec,
+        progressPct,
+        message: target.cooldown_message || '',
+        expiredFromCooldown: false
+      };
+    }
+
+    // Cooldown elapsed client-side before next API poll: seamlessly start 8h countdown
+    const derivedNextMs = cooldownUntilMs + COOLDOWN_CYCLE_MS;
+    const remainingSec = Math.max(0, Math.ceil((derivedNextMs - nowMs) / 1000));
+    const elapsedMs = Math.max(0, nowMs - cooldownUntilMs);
+    const progressPct = Math.min(100, Math.max(0, (elapsedMs / COOLDOWN_CYCLE_MS) * 100));
+
+    return {
+      phase: remainingSec > 0 ? 'next_cooldown' : 'next_cooldown_due',
+      targetMs: derivedNextMs,
+      remainingSec,
+      progressPct,
+      message: '',
+      expiredFromCooldown: true,
+      expiryKey: `${target.id}:${target.cooldown_until}`
+    };
+  }
+
+  if (!Number.isNaN(nextCooldownAtMs)) {
+    const remainingSec = Math.max(0, Math.ceil((nextCooldownAtMs - nowMs) / 1000));
+    const totalMs = COOLDOWN_CYCLE_MS;
+    const elapsedMs = Math.max(0, totalMs - (nextCooldownAtMs - nowMs));
+    const progressPct = Math.min(100, Math.max(0, (elapsedMs / totalMs) * 100));
+
+    return {
+      phase: remainingSec > 0 ? 'next_cooldown' : 'next_cooldown_due',
+      targetMs: nextCooldownAtMs,
+      remainingSec,
+      progressPct,
+      message: '',
+      expiredFromCooldown: false
+    };
+  }
+
+  return null;
+}
+
+function updateCooldownTimers() {
+  const nowMs = Date.now();
+  let needsBackendSync = false;
+
+  appTargets.forEach(target => {
+    const slot = document.getElementById(`cooldown-slot-${target.id}`);
+    const pill = document.getElementById(`cooldown-pill-${target.id}`);
+    if (!slot && !pill) return;
+
+    const timerState = getTargetTimerState(target, nowMs);
+    if (!timerState) {
+      if (slot) slot.remove();
+      if (pill) pill.remove();
+      return;
+    }
+
+    if (timerState.expiredFromCooldown && timerState.expiryKey && !triggeredCooldownExpiries.has(timerState.expiryKey)) {
+      triggeredCooldownExpiries.add(timerState.expiryKey);
+      needsBackendSync = true;
+    }
+
+    const nextPingEl = document.getElementById(`next-ping-${target.id}`);
+
+    if (slot) {
+      const labelEl = slot.querySelector('.cooldown-slot-label');
+      const clockEl = slot.querySelector('.cooldown-slot-clock');
+      const fillEl = slot.querySelector('.cooldown-progress-fill');
+
+      slot.classList.remove('is-cooldown', 'is-next-cooldown', 'is-due');
+      if (timerState.phase === 'cooldown') {
+        slot.classList.add('is-cooldown');
+        const endStr = formatTime(new Date(timerState.targetMs).toISOString());
+        if (labelEl) labelEl.innerHTML = `<i class="fa-solid fa-hourglass-half"></i> Cooldown <span class="cooldown-slot-end">• ${endStr}</span>`;
+        if (clockEl) clockEl.textContent = formatCountdownHMS(timerState.remainingSec);
+        if (fillEl) fillEl.style.width = `${timerState.progressPct.toFixed(1)}%`;
+        if (nextPingEl) nextPingEl.textContent = 'After cooldown';
+      } else if (timerState.phase === 'next_cooldown') {
+        slot.classList.add('is-next-cooldown');
+        if (labelEl) labelEl.innerHTML = '<i class="fa-regular fa-clock"></i> Next Cooldown (8h)';
+        if (clockEl) clockEl.textContent = formatCountdownHMS(timerState.remainingSec);
+        if (fillEl) fillEl.style.width = `${timerState.progressPct.toFixed(1)}%`;
+        if (nextPingEl && nextPingEl.textContent === 'After cooldown') {
+          nextPingEl.textContent = 'Checking soon';
+        }
+      } else {
+        slot.classList.add('is-due');
+        if (labelEl) labelEl.innerHTML = '<i class="fa-solid fa-rotate"></i> Cooldown Due';
+        if (clockEl) clockEl.textContent = '00:00:00';
+        if (fillEl) fillEl.style.width = '100%';
+      }
+    }
+
+    if (pill) {
+      const pillClockEl = pill.querySelector('.cooldown-pill-clock');
+      const pillIconEl = pill.querySelector('i');
+      pill.classList.remove('is-next-cooldown', 'is-due');
+      if (timerState.phase === 'next_cooldown') {
+        pill.classList.add('is-next-cooldown');
+        if (pillIconEl) pillIconEl.className = 'fa-regular fa-clock';
+        if (pillClockEl) pillClockEl.textContent = formatCountdownHMS(timerState.remainingSec);
+        pill.title = `Next cooldown est. ${formatTime(new Date(timerState.targetMs).toISOString())} (8h cycle)`;
+      } else {
+        pill.classList.add('is-due');
+        if (pillIconEl) pillIconEl.className = 'fa-solid fa-rotate';
+        if (pillClockEl) pillClockEl.textContent = '00:00:00';
+        pill.title = 'Next cooldown window due — monitoring';
+      }
+    }
+  });
+
+  if (needsBackendSync && !cooldownExpiryRefreshTimer) {
+    cooldownExpiryRefreshTimer = setTimeout(() => {
+      cooldownExpiryRefreshTimer = null;
+      loadDashboardData();
+    }, 1500);
+  }
 }
 
 // Construct target card element DOM
@@ -330,6 +522,8 @@ function createTargetCardElement(target, filtered) {
   let themeGlow = 'rgba(0, 122, 255, 0.2)';
   let statusClass = 'pending';
   let statusText = 'Pending';
+  const timerState = getTargetTimerState(target);
+  const inActiveCooldown = timerState && timerState.phase === 'cooldown';
 
   if (target.active === 0) {
     card.className = 'target-card glass-panel paused';
@@ -339,7 +533,12 @@ function createTargetCardElement(target, filtered) {
     themeGlow = 'rgba(255, 255, 255, 0.05)';
   } else {
     card.className = 'target-card glass-panel';
-    if (target.status === 'UP') {
+    if (inActiveCooldown) {
+      statusClass = 'cooldown';
+      statusText = 'Cooldown';
+      themeColor = 'var(--warning)';
+      themeGlow = 'rgba(245, 158, 11, 0.25)';
+    } else if (target.status === 'UP') {
       statusClass = 'up';
       statusText = 'UP';
       themeColor = 'var(--success)';
@@ -357,22 +556,64 @@ function createTargetCardElement(target, filtered) {
 
   // Formatting times
   const lastPing = target.last_pinged_at ? formatTime(target.last_pinged_at) : 'Never';
-  const nextPing = calculateNextPing(target.last_pinged_at, target.interval, target.active);
+  const nextPing = inActiveCooldown
+    ? 'After cooldown'
+    : calculateNextPing(target.last_pinged_at, target.interval, target.active);
   const safeName = escapeHtml(target.name);
   const safeHref = escapeHtml(sanitizeHttpUrl(target.url));
   const safeDisplayUrl = escapeHtml(cleanURLDisplay(target.url));
 
+  // Compact header pill for 8h countdown (keeps sparkline visible with zero height increase)
+  const timerPillHtml = (timerState && timerState.phase !== 'cooldown') ? `
+    <span class="cooldown-timer-pill ${timerState.phase === 'next_cooldown' ? 'is-next-cooldown' : 'is-due'}"
+          id="cooldown-pill-${target.id}"
+          title="${timerState.phase === 'next_cooldown'
+            ? `Next cooldown est. ${formatTime(new Date(timerState.targetMs).toISOString())} (8h cycle)`
+            : 'Next cooldown window due — monitoring'}">
+        <i class="${timerState.phase === 'next_cooldown' ? 'fa-regular fa-clock' : 'fa-solid fa-rotate'}"></i>
+        <span class="cooldown-pill-clock">${formatCountdownHMS(timerState.remainingSec)}</span>
+    </span>
+  ` : '';
+
+  // During active cooldown, replace the 38px sparkline slot directly so card height never changes
+  const middleSlotHtml = inActiveCooldown ? `
+        <div class="cooldown-timer-slot is-cooldown" id="cooldown-slot-${target.id}"
+             title="${escapeHtml(timerState.message ? `${timerState.message} • 8h timer starts after cooldown` : '8h timer starts after cooldown')}">
+            <div class="cooldown-slot-row">
+                <span class="cooldown-slot-label">
+                    <i class="fa-solid fa-hourglass-half"></i> Cooldown <span class="cooldown-slot-end">• ${formatTime(new Date(timerState.targetMs).toISOString())}</span>
+                </span>
+                <span class="cooldown-slot-clock">${formatCountdownHMS(timerState.remainingSec)}</span>
+            </div>
+            <div class="cooldown-progress-track">
+                <div class="cooldown-progress-fill" style="width: ${timerState.progressPct.toFixed(1)}%;"></div>
+            </div>
+        </div>
+  ` : `
+        <!-- Interactive Custom SVG Sparkline Graph -->
+        <div class="sparkline-container" id="sparkline-container-${target.id}">
+            <div class="sparkline-title">Ping Performance</div>
+            <div class="sparkline-hover-info" id="sparkline-hover-${target.id}"></div>
+            <svg class="sparkline-svg" id="sparkline-svg-${target.id}" viewBox="0 0 300 50" preserveAspectRatio="none">
+                <!-- SVG elements will be programmatically injected here -->
+            </svg>
+        </div>
+  `;
+
   card.innerHTML = `
         <div class="card-header">
-            <div class="target-title-wrap">
+            <div class="card-header-top">
                 <h3 title="${safeName}">
                     <span class="card-order-badge">#${targetIndex}</span>${safeName}
                 </h3>
-                <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="target-url-link" title="Open App in New Tab">
-                    ${safeDisplayUrl} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.65rem;"></i>
-                </a>
+                <div class="card-header-badges">
+                    ${timerPillHtml}
+                    <span class="card-status-badge ${statusClass}">${statusText}</span>
+                </div>
             </div>
-            <span class="card-status-badge ${statusClass}">${statusText}</span>
+            <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="target-url-link" title="Open App in New Tab">
+                ${safeDisplayUrl} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.65rem;"></i>
+            </a>
         </div>
         
         <div class="card-stats-grid">
@@ -393,15 +634,7 @@ function createTargetCardElement(target, filtered) {
                 <span class="card-stat-value" id="next-ping-${target.id}">${nextPing}</span>
             </div>
         </div>
-        
-        <!-- Interactive Custom SVG Sparkline Graph -->
-        <div class="sparkline-container" id="sparkline-container-${target.id}">
-            <div class="sparkline-title">Ping Performance</div>
-            <div class="sparkline-hover-info" id="sparkline-hover-${target.id}"></div>
-            <svg class="sparkline-svg" id="sparkline-svg-${target.id}" viewBox="0 0 300 50" preserveAspectRatio="none">
-                <!-- SVG elements will be programmatically injected here -->
-            </svg>
-        </div>
+        ${middleSlotHtml}
         
         <div class="card-actions-footer">
             <label class="switch-control" title="Toggle Keep-Alive schedule">
@@ -512,7 +745,10 @@ function renderSparklinePath(svg, hoverInfo, logs, targetId) {
   let startGrad = 'rgba(0, 122, 255, 0.35)';
 
   if (target && target.active === 1) {
-    if (target.status === 'UP') {
+    if (target.status === 'COOLDOWN') {
+      strokeColor = 'rgba(245, 158, 11, 0.9)';
+      startGrad = 'rgba(245, 158, 11, 0.35)';
+    } else if (target.status === 'UP') {
       strokeColor = 'rgba(16, 185, 129, 0.9)';
       startGrad = 'rgba(16, 185, 129, 0.35)';
     } else if (target.status === 'DOWN') {
@@ -562,9 +798,9 @@ function renderSparklinePath(svg, hoverInfo, logs, targetId) {
         
         <!-- Interactive hover anchor overlay -->
         ${points.map((p, idx) => `
-            <circle cx="${p.x}" cy="${p.y}" r="3" fill="${p.status === 'UP' ? '#10b981' : '#ef4444'}" opacity="0" class="spark-node"
+            <circle cx="${p.x}" cy="${p.y}" r="3" fill="${p.status === 'UP' ? '#10b981' : (p.status === 'COOLDOWN' ? '#f59e0b' : '#ef4444')}" opacity="0" class="spark-node"
                 style="cursor: pointer;"
-                onmouseover="showSparklineTip('${targetId}', '${p.val} ms', '${p.code}', '${idx}', '${formatTime(p.time)}')"
+                onmouseover="showSparklineTip('${targetId}', '${p.val} ms', '${p.code}', '${idx}', '${formatTime(p.time)}', '${escapeHtml(p.status)}')"
                 onmouseout="hideSparklineTip('${targetId}')">
             </circle>
         `).join('')}
@@ -573,17 +809,21 @@ function renderSparklinePath(svg, hoverInfo, logs, targetId) {
   // Set default initial tip to last metric
   if (points.length > 0) {
     const last = points[points.length - 1];
-    hoverInfo.innerHTML = `<span style="color: ${last.status === 'UP' ? 'var(--success)' : 'var(--danger)'}">${last.val} ms (${last.code})</span>`;
+    const lastColor = last.status === 'UP' ? 'var(--success)' : (last.status === 'COOLDOWN' ? 'var(--warning)' : 'var(--danger)');
+    const lastLabel = last.status === 'COOLDOWN' ? 'COOLDOWN' : last.code;
+    hoverInfo.innerHTML = `<span style="color: ${lastColor}">${last.val} ms (${lastLabel})</span>`;
   }
 }
 
 // Interactive Sparkline Tooltip
-window.showSparklineTip = function (targetId, latencyText, statusCode, index, timeText) {
+window.showSparklineTip = function (targetId, latencyText, statusCode, index, timeText, statusText) {
   const hoverInfo = document.getElementById(`sparkline-hover-${targetId}`);
   if (hoverInfo) {
-    const color = responseCodeIsHealthy(parseInt(statusCode, 10)) ? 'var(--success)' : 'var(--danger)';
+    const isCooldown = statusText === 'COOLDOWN';
+    const color = isCooldown ? 'var(--warning)' : (responseCodeIsHealthy(parseInt(statusCode, 10)) ? 'var(--success)' : 'var(--danger)');
     const timePart = timeText ? ` at ${escapeHtml(timeText)}` : '';
-    hoverInfo.innerHTML = `Point ${parseInt(index, 10) + 1}${timePart}: <span style="color: ${color}">${escapeHtml(latencyText)} (${escapeHtml(statusCode)})</span>`;
+    const codeLabel = isCooldown ? 'COOLDOWN' : statusCode;
+    hoverInfo.innerHTML = `Point ${parseInt(index, 10) + 1}${timePart}: <span style="color: ${color}">${escapeHtml(latencyText)} (${escapeHtml(codeLabel)})</span>`;
   }
 }
 
@@ -592,9 +832,10 @@ window.hideSparklineTip = function (targetId) {
   if (hoverInfo) {
     const target = appTargets.find(t => t.id == targetId);
     if (target && target.last_response_time !== null) {
+      const isCooldown = target.status === 'COOLDOWN';
       const isUp = target.status === 'UP';
-      const color = isUp ? 'var(--success)' : 'var(--danger)';
-      const codeText = target.last_status_code ? ` (${target.last_status_code})` : '';
+      const color = isCooldown ? 'var(--warning)' : (isUp ? 'var(--success)' : 'var(--danger)');
+      const codeText = isCooldown ? ' (COOLDOWN)' : (target.last_status_code ? ` (${target.last_status_code})` : '');
       hoverInfo.innerHTML = `<span style="color: ${color}">${target.last_response_time} ms${codeText}</span>`;
     } else {
       hoverInfo.innerHTML = '';
@@ -669,7 +910,10 @@ async function triggerManualPing(id, button) {
     icon.classList.remove('spinning');
     button.disabled = false;
 
-    if (result.status === 'UP') {
+    if (result.status === 'COOLDOWN') {
+      const dur = result.retry_after_seconds ? ` for ${formatDurationCompact(result.retry_after_seconds)}` : '';
+      showToast(`Machine is in cooldown! Timer started${dur}.`, 'warning');
+    } else if (result.status === 'UP') {
       showToast(`Connection successful! App is ALIVE. Latency: ${result.response_time_ms}ms (HTTP ${result.status_code})`, 'success');
     } else {
       showToast(`Probe completed but app is DOWN: ${result.error_message || 'HTTP ' + result.status_code}`, 'error');

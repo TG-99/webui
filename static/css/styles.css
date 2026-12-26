@@ -407,15 +407,21 @@ body {
 /* Card Header */
 .card-header {
   display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.card-header-top {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
-.target-title-wrap {
-  max-width: 74%;
-}
-
-.target-title-wrap h3 {
+.card-header-top h3 {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-heading);
   font-size: 1rem;
   font-weight: 700;
@@ -423,7 +429,14 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-bottom: 0.05rem;
+  margin: 0;
+}
+
+.card-header-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex-shrink: 0;
 }
 
 .target-url-link {
@@ -477,6 +490,13 @@ body {
   border-color: rgba(245, 158, 11, 0.15);
 }
 
+.card-status-badge.cooldown {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--warning);
+  border-color: rgba(245, 158, 11, 0.3);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.12);
+}
+
 .card-status-badge.paused-badge {
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-muted);
@@ -509,6 +529,122 @@ body {
   color: #fff;
   font-weight: 600;
   line-height: 1.25;
+}
+
+/* Instabox Cooldown (38px sparkline slot) & 8h Header Pill */
+.cooldown-timer-slot {
+  height: 38px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.32rem;
+  padding: 0 0.6rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.cooldown-timer-slot.is-cooldown {
+  background: rgba(245, 158, 11, 0.09);
+  border-color: rgba(245, 158, 11, 0.28);
+  --cd-accent: #f59e0b;
+}
+
+.cooldown-timer-slot.is-next-cooldown {
+  background: rgba(56, 189, 248, 0.08);
+  border-color: rgba(56, 189, 248, 0.24);
+  --cd-accent: #38bdf8;
+}
+
+.cooldown-timer-slot.is-due {
+  background: rgba(168, 85, 247, 0.09);
+  border-color: rgba(168, 85, 247, 0.26);
+  --cd-accent: #a855f7;
+}
+
+.cooldown-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.cooldown-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  color: var(--cd-accent, var(--text-muted));
+  line-height: 1;
+}
+
+.cooldown-slot-end {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.cooldown-slot-clock {
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.35px;
+  color: var(--cd-accent, #fff);
+  line-height: 1;
+}
+
+.cooldown-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.22rem 0.5rem;
+  border-radius: 30px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.25px;
+  line-height: 1;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.cooldown-timer-pill.is-next-cooldown {
+  background: rgba(56, 189, 248, 0.09);
+  border-color: rgba(56, 189, 248, 0.26);
+  color: #38bdf8;
+}
+
+.cooldown-timer-pill.is-due {
+  background: rgba(168, 85, 247, 0.1);
+  border-color: rgba(168, 85, 247, 0.28);
+  color: #c084fc;
+}
+
+.cooldown-progress-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cooldown-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--cd-accent, var(--primary));
+  transition: width 0.4s linear;
 }
 
 /* Response Time Sparkline SVG */
@@ -1228,6 +1364,7 @@ html.light-theme .theme-toggle-btn.active {
 
 html.light-theme .stats-value,
 html.light-theme .section-title-wrap h2,
+html.light-theme .card-header-top h3,
 html.light-theme .target-title-wrap h3,
 html.light-theme .card-stat-value,
 html.light-theme .modal-header h2,
@@ -1276,6 +1413,32 @@ html.light-theme .action-icon-btn:hover {
 html.light-theme .sparkline-container {
   background: rgba(0, 0, 0, 0.03);
   border-color: rgba(0, 0, 0, 0.04);
+}
+
+html.light-theme .cooldown-timer-slot.is-cooldown {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(217, 119, 6, 0.3);
+  --cd-accent: #b45309;
+}
+
+html.light-theme .cooldown-timer-slot.is-next-cooldown,
+html.light-theme .cooldown-timer-pill.is-next-cooldown {
+  background: rgba(14, 165, 233, 0.09);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0369a1;
+  --cd-accent: #0369a1;
+}
+
+html.light-theme .cooldown-timer-slot.is-due,
+html.light-theme .cooldown-timer-pill.is-due {
+  background: rgba(147, 51, 234, 0.09);
+  border-color: rgba(126, 34, 206, 0.25);
+  color: #7e22ce;
+  --cd-accent: #7e22ce;
+}
+
+html.light-theme .cooldown-progress-track {
+  background: rgba(0, 0, 0, 0.08);
 }
 
 html.light-theme .empty-state-container {
@@ -1417,6 +1580,7 @@ html.light-theme ::-webkit-scrollbar-thumb:hover {
   }
   html:not(.dark-theme):not(.light-theme) .stats-value,
   html:not(.dark-theme):not(.light-theme) .section-title-wrap h2,
+  html:not(.dark-theme):not(.light-theme) .card-header-top h3,
   html:not(.dark-theme):not(.light-theme) .target-title-wrap h3,
   html:not(.dark-theme):not(.light-theme) .card-stat-value,
   html:not(.dark-theme):not(.light-theme) .modal-header h2,
@@ -1443,6 +1607,12 @@ html.light-theme ::-webkit-scrollbar-thumb:hover {
   html:not(.dark-theme):not(.light-theme) .card-actions-footer { border-top-color: rgba(0,0,0,0.05); }
   html:not(.dark-theme):not(.light-theme) .action-icon-btn { background: rgba(0,0,0,0.03); border-color: rgba(0,0,0,0.06); }
   html:not(.dark-theme):not(.light-theme) .sparkline-container { background: rgba(0,0,0,0.03); border-color: rgba(0,0,0,0.04); }
+  html:not(.dark-theme):not(.light-theme) .cooldown-timer-slot.is-cooldown { background: rgba(245,158,11,0.1); border-color: rgba(217,119,6,0.3); --cd-accent: #b45309; }
+  html:not(.dark-theme):not(.light-theme) .cooldown-timer-slot.is-next-cooldown,
+  html:not(.dark-theme):not(.light-theme) .cooldown-timer-pill.is-next-cooldown { background: rgba(14,165,233,0.09); border-color: rgba(2,132,199,0.25); color: #0369a1; --cd-accent: #0369a1; }
+  html:not(.dark-theme):not(.light-theme) .cooldown-timer-slot.is-due,
+  html:not(.dark-theme):not(.light-theme) .cooldown-timer-pill.is-due { background: rgba(147,51,234,0.09); border-color: rgba(126,34,206,0.25); color: #7e22ce; --cd-accent: #7e22ce; }
+  html:not(.dark-theme):not(.light-theme) .cooldown-progress-track { background: rgba(0,0,0,0.08); }
   html:not(.dark-theme):not(.light-theme) .modal-overlay { background: rgba(0,0,0,0.35); }
   html:not(.dark-theme):not(.light-theme) .modal-content { border-color: rgba(0,0,0,0.1); box-shadow: 0 20px 60px rgba(0,0,0,0.15); }
   html:not(.dark-theme):not(.light-theme) ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.1); }
