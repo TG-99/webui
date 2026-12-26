@@ -132,9 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Close Keep-Alive modal on outside backdrop click or Escape
   if (DOM.targetModal) {
-    DOM.targetModal.addEventListener('click', (e) => {
-      if (e.target === DOM.targetModal) closeModal();
-    });
+    bindBackdropClose(DOM.targetModal, closeModal);
   }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && DOM.targetModal && DOM.targetModal.classList.contains('active')) {
@@ -142,6 +140,35 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+// Close modal only when a primary press starts and ends directly on the backdrop
+function bindBackdropClose(overlay, onClose) {
+  let startedOnOverlay = false;
+  let endedOnOverlay = false;
+
+  overlay.addEventListener('pointerdown', (e) => {
+    const isPrimary = e.pointerType !== 'mouse' || e.button === 0;
+    startedOnOverlay = isPrimary && e.target === overlay;
+    endedOnOverlay = false;
+  });
+
+  overlay.addEventListener('pointerup', (e) => {
+    const isPrimary = e.pointerType !== 'mouse' || e.button === 0;
+    endedOnOverlay = isPrimary && e.target === overlay;
+  });
+
+  overlay.addEventListener('pointercancel', () => {
+    startedOnOverlay = false;
+    endedOnOverlay = false;
+  });
+
+  overlay.addEventListener('click', (e) => {
+    const shouldClose = startedOnOverlay && endedOnOverlay && e.target === overlay;
+    startedOnOverlay = false;
+    endedOnOverlay = false;
+    if (shouldClose) onClose();
+  });
+}
 
 function escapeHtml(text) {
   return String(text ?? '')
@@ -1169,9 +1196,7 @@ function cleanURLDisplay(url) {
 
       // Close modal on outside backdrop click
       dbModalsContainer.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', (e) => {
-          if (e.target === overlay) closeModal();
-        });
+        bindBackdropClose(overlay, closeModal);
       });
     }
 
