@@ -981,6 +981,44 @@ def parse_source_config(
 
     return name or url, url, source_type, interval, last_scraped_at, scan_status
 
+async def fetch_with_retry(
+    http_client: httpx.AsyncClient,
+    target_url: str,
+    max_retries: int = 5,
+) -> Optional[httpx.Response]:
+    """Fetches a URL, retrying with Retry-After or exponential backoff on 429/5xx/network errors."""
+    last_resp: Optional[httpx.Response] = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = await http_client.get(target_url)
+            last_resp = resp
+            if resp.status_code == 429 or 500 <= resp.status_code < 600:
+                if attempt < max_retries:
+                    retry_after = resp.headers.get("Retry-After")
+                    wait_s = min(1.0 * (2 ** attempt), 15.0)
+                    if retry_after:
+                        try:
+                            wait_s = min(max(float(retry_after), 0.5), 30.0)
+                        except ValueError:
+                            pass
+                    logger.warning(
+                        f"HTTP {resp.status_code} on {target_url}; retrying in {wait_s:.1f}s ({attempt + 1}/{max_retries})..."
+                    )
+                    await asyncio.sleep(wait_s)
+                    continue
+            return resp
+        except httpx.RequestError as req_e:
+            if attempt < max_retries:
+                wait_s = min(1.0 * (2 ** attempt), 15.0)
+                logger.warning(
+                    f"Network error on {target_url} ({req_e}); retrying in {wait_s:.1f}s ({attempt + 1}/{max_retries})..."
+                )
+                await asyncio.sleep(wait_s)
+                continue
+            logger.warning(f"Failed fetching {target_url} after {max_retries + 1} attempts: {req_e}")
+            return None
+    return last_resp
+
 async def run_sources_keybox_scraper(
     sources_list: List[Any],
     default_interval: float = 1.0
@@ -1065,35 +1103,60 @@ async def run_sources_keybox_scraper(
                                 "type": "info",
                                 "text": f"{name}: Detected JSON catalog with {len(items)} key item(s)."
                             })
-                            for item in items:
+                            downloaded_items = 0
+                            failed_items = 0
+                            for idx, item in enumerate(items):
+                                if idx > 0:
+                                    await asyncio.sleep(0.1)
                                 if isinstance(item, dict):
                                     inline_xml = item.get("xml") or item.get("xml_content") or item.get("content") or item.get("keybox")
                                     if inline_xml:
                                         found = extract_keyboxes_from_raw_content(str(inline_xml))
                                         if found:
                                             extracted_xmls.extend(found)
+                                            downloaded_items += 1
                                             continue
 
+                                    fetched_xml = False
                                     kid = item.get("id")
-                                    if kid is not None:
-                                        try:
-                                            sub_r = await http_client.get(f"{origin}/api/download?id={kid}")
-                                            if sub_r.status_code == 200:
-                                                extracted_xmls.extend(extract_keyboxes_from_raw_content(sub_r.text))
-                                        except Exception as dl_e:
-                                            logger.warning(f"Error downloading keybox ID {kid}: {dl_e}")
-
                                     dl_path = item.get("download_url") or item.get("url") or item.get("link")
                                     if dl_path and isinstance(dl_path, str) and dl_path.startswith(("http://", "https://", "/")):
-                                        if dl_path.startswith("/"): dl_path = f"{origin}{dl_path}"
+                                        if dl_path.startswith("/"):
+                                            dl_path = f"{origin}{dl_path}"
                                         if dl_path != url:
-                                            try:
-                                                sub_r = await http_client.get(dl_path)
-                                                if sub_r.status_code == 200:
-                                                    extracted_xmls.extend(extract_keyboxes_from_raw_content(sub_r.text))
-                                            except Exception as dl_e:
-                                                logger.warning(f"Error fetching path {dl_path}: {dl_e}")
-                    except Exception:
+                                            sub_r = await fetch_with_retry(http_client, dl_path)
+                                            if sub_r is not None and sub_r.status_code == 200:
+                                                found = extract_keyboxes_from_raw_content(sub_r.text)
+                                                if found:
+                                                    extracted_xmls.extend(found)
+                                                    fetched_xml = True
+
+                                    if not fetched_xml and kid is not None:
+                                        api_dl_url = f"{origin}/api/download?id={kid}"
+                                        sub_r = await fetch_with_retry(http_client, api_dl_url)
+                                        if sub_r is not None and sub_r.status_code == 200:
+                                            found = extract_keyboxes_from_raw_content(sub_r.text)
+                                            if found:
+                                                extracted_xmls.extend(found)
+                                                fetched_xml = True
+
+                                    if fetched_xml:
+                                        downloaded_items += 1
+                                    else:
+                                        failed_items += 1
+                                        label = f"ID {kid}" if kid is not None else (dl_path or f"item #{idx + 1}")
+                                        logger.warning(f"{name}: Failed to download keybox XML for {label} after retries.")
+                                        stats["details"].append({
+                                            "type": "warning",
+                                            "text": f"{name}: Failed to download keybox for {label} after retries."
+                                        })
+
+                            summary = f"{name}: Downloaded XML from {downloaded_items}/{len(items)} catalog item(s)."
+                            if failed_items:
+                                summary += f" ({failed_items} failed)"
+                            logger.info(summary)
+                            stats["details"].append({"type": "info", "text": summary})
+                    except json.JSONDecodeError:
                         pass
 
                 # Check URL lists (one per line)
@@ -1101,13 +1164,21 @@ async def run_sources_keybox_scraper(
                     lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip().startswith("http")]
                     if lines:
                         stats["details"].append({"type": "info", "text": f"{name}: Found {len(lines)} nested URLs."})
-                        for sub_url in lines[:30]:
-                            try:
-                                sub_resp = await http_client.get(normalize_source_url(sub_url))
-                                if sub_resp.status_code == 200:
-                                    extracted_xmls.extend(extract_keyboxes_from_raw_content(sub_resp.text))
-                            except Exception as sub_e:
-                                logger.warning(f"Error fetching nested URL {sub_url}: {sub_e}")
+                        downloaded_lines = 0
+                        for idx, sub_url in enumerate(lines):
+                            if idx > 0:
+                                await asyncio.sleep(0.1)
+                            sub_resp = await fetch_with_retry(http_client, normalize_source_url(sub_url))
+                            if sub_resp is not None and sub_resp.status_code == 200:
+                                found = extract_keyboxes_from_raw_content(sub_resp.text)
+                                if found:
+                                    extracted_xmls.extend(found)
+                                    downloaded_lines += 1
+                        logger.info(f"{name}: Downloaded XML from {downloaded_lines}/{len(lines)} nested URL(s).")
+                        stats["details"].append({
+                            "type": "info",
+                            "text": f"{name}: Downloaded XML from {downloaded_lines}/{len(lines)} nested URL(s)."
+                        })
 
                 if not extracted_xmls:
                     stats["details"].append({"type": "info", "text": f"{name}: No valid Keybox XML structures found."})
